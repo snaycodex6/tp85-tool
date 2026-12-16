@@ -14,19 +14,20 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  test:
+  download:
     if: github.ref == 'refs/heads/main'
-    runs-on: windows-2025
-    timeout-minutes: 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # La lecture d’un brouillon exige le droit de publication. Aucun code
+    # du dépôt ni de l’archive n’est exécuté dans cette tâche.
+    permissions:
+      contents: write
+    outputs:
+      archive: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Récupérer les tests de ce commit
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
       - name: Télécharger et authentifier l’archive fournie
         shell: pwsh
         env:
@@ -34,10 +35,46 @@ jobs:
           ASSET: ${{ inputs.asset }}
           SHA256: ${{ inputs.sha256 }}
         run: |
-          if ($env:ASSET -notmatch '^[1-9][0-9]+$' -or $env:SHA256 -notmatch '^[a-f0-9]{64}$') { throw 'Paramètre invalide' }
+          if ($env:ASSET -notmatch '\A[1-9][0-9]*\z' -or $env:SHA256 -notmatch '\A[a-f0-9]{64}\z') { throw 'Paramètre invalide' }
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
-          $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET"
-          Invoke-WebRequest -Headers $headers -Uri $url -OutFile app.zip
+          $url = "https://api.github.com/repos/snaycodex6/tp85-tool/releases/assets/$env:ASSET"
+          try { Invoke-WebRequest -Headers $headers -Uri $url -OutFile app.zip }
+          catch {
+            $code = $_.Exception.Response.StatusCode
+            if ($code) { throw "Téléchargement de l’archive impossible (HTTP $([int]$code))" }
+            throw "Téléchargement de l’archive impossible"
+          }
+          if ((Get-FileHash app.zip -Algorithm SHA256).Hash -ne $env:SHA256) { throw 'Empreinte invalide' }
+      - name: Transmettre uniquement l’archive vérifiée
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-zip
+          path: app.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    needs: download
+    runs-on: windows-2025
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Récupérer les tests de ce commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Récupérer l’archive vérifiée
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.download.outputs.archive }}
+          merge-multiple: true
+      - name: Contrôler à nouveau l’empreinte avant extraction
+        shell: pwsh
+        env:
+          SHA256: ${{ inputs.sha256 }}
+        run: |
           if ((Get-FileHash app.zip -Algorithm SHA256).Hash -ne $env:SHA256) { throw 'Empreinte invalide' }
           Expand-Archive -Path app.zip -DestinationPath 'Test TP85'
       - name: Vérifier l’exécutable, la détection USB passive et la fenêtre WebView2
