@@ -14,6 +14,7 @@ func checkWindow(_ view: WKWebView) {
       if (\(offline) && !usb && byId('link-text').textContent.includes('attente') &&
           document.querySelector('.product img')?.naturalWidth && document.querySelector('nav svg') &&
           getComputedStyle(document.body).display === 'grid' &&
+          byId('computer-wifi')?.hidden === true &&
           byId('save').disabled && byId('scan').disabled && byId('ticket').disabled && !byId('device-hint').hidden) {
         return 'OK Sans périphérique / commandes inactives';
       }

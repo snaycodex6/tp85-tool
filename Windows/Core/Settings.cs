@@ -91,9 +91,9 @@ internal static class Settings
     }
 
     // Ordered HPRT parameters. Validate everything before opening any transport.
-    public static List<(string Name, string Value)> Plan(JsonElement request, bool ap)
+    public static List<(string Name, string Value)> Plan(JsonElement request, bool ap, string? nativePassword = null)
     {
-        string ssid = request.Text("ssid"), password = request.Text("password");
+        string ssid = request.Text("ssid"), password = nativePassword ?? request.Text("password");
         if (string.IsNullOrWhiteSpace(ssid)) throw new Issue("Indiquez le nom du réseau Wi-Fi.");
         ValidateText(ssid, "Le nom du réseau", 32);
         var auth = request.Text("auth", ap && password == "" ? "OPEN" : "WPA2PSK").ToUpperInvariant();
@@ -124,18 +124,15 @@ internal static class Settings
         }
         else
         {
-            string ip = request.Text("static_ip").Trim(' ', '\t');
+            string ip = request.Text("static_ip").Trim();
             plan.Add(("wifi_dhcp", ip.Length == 0 ? "enable" : "disable"));
             if (ip != "")
             {
                 if (!IPv4(ip)) throw new Issue("Adresse IP fixe invalide.");
                 plan.Add(("wifi_sta_ip", ip));
-                string gateway = request.Text("gateway"), mask = request.Text("netmask");
-                if (mask != "" || gateway != "")
-                {
-                    Subnet(ip, gateway, mask);
-                    plan.AddRange([("wifi_gatew", gateway), ("wifi_netmask", mask)]);
-                }
+                string gateway = request.Text("gateway").Trim(), mask = request.Text("netmask").Trim();
+                Subnet(ip, gateway, mask);
+                plan.AddRange([("wifi_gatew", gateway), ("wifi_netmask", mask)]);
             }
             string cipher = auth switch
             {

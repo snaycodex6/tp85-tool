@@ -1,9 +1,20 @@
 import AppKit
 import WebKit
+import CoreLocation
 
 if CommandLine.arguments.dropFirst().first == "--request" { commandMode() }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
+private final class PrinterHandler: NSObject, WKScriptMessageHandlerWithReply {
+    weak var delegate: AppDelegate?
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let delegate else { return replyHandler(nil, "Fenêtre fermée.") }
+        delegate.userContentController(controller, didReceive: message, replyHandler: replyHandler)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
     private var window: NSWindow!
     private var view: WKWebView!
     private var page: URL!
@@ -14,12 +25,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     private let service = Service()
     #endif
     private var writing = false
+    private var sharing = SharingHost()
+    private let computerWiFi = ComputerWiFi()
+    private var generation = 0
+    private lazy var locationAccess = CLLocationManager()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         menu()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "printer")
+        let handler = PrinterHandler()
+        handler.delegate = self
+        config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "printer")
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         let size = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
         let rect = NSRect(x: 0, y: 0, width: min(990, size.width - 50), height: min(670, size.height - 70))
@@ -82,12 +99,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        guard message.frameInfo.isMainFrame, message.webView === view, view.url?.standardizedFileURL == page.standardizedFileURL,
+        guard let view, message.frameInfo.isMainFrame, message.webView === view, view.url?.standardizedFileURL == page.standardizedFileURL,
               let body = message.body as? Object else {
             replyHandler(nil, "Requête non valide.")
             return
         }
         switch body.text("action") {
+        case "computer_wifi_preview", "computer_wifi_apply":
+            shareWiFi(body, reply: replyHandler)
         case "copy":
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
@@ -101,6 +120,106 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 DispatchQueue.main.async { replyHandler(result, nil) }
             }
         }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        generation += 1
+    }
+
+    private func shareWiFi(_ body: Object, reply: @escaping (Any?, String?) -> Void) {
+        let start = ContinuousClock.now
+        let token = generation
+        let deadline = SharingDeadline(elapsed: { start.duration(to: .now) })
+        let pageValid = { [self] in
+            generation == token && view != nil && view.url?.standardizedFileURL == page.standardizedFileURL &&
+                window.isVisible && !window.isMiniaturized && !NSApp.isHidden && !writing
+        }
+        let active = { [self] in pageValid() && window.isKeyWindow && NSApp.isActive }
+        guard active(), sharing.admit(otherWrite: writing) else {
+            reply(["ok": false, "data": ["code": "cancelled", "error": "Fenêtre inactive ou opération en cours."]], nil)
+            return
+        }
+        queue.async { [self] in
+            // SecurityAgent and CoreLocation can briefly own the key window.
+            let foreground = {
+                deadline.foreground {
+                    DispatchQueue.main.sync {
+                        guard pageValid() else { return false }
+                        return active() ? true : nil
+                    }
+                }
+            }
+            let context = ComputerWiFi.Window(generation: token,
+                elapsed: deadline.elapsed,
+                valid: foreground,
+                requestAccess: {
+                    self.requestNetworkAccess(deadline, active: active, pageValid: pageValid) && foreground()
+                },
+                confirm: { network, device in
+                    DispatchQueue.main.sync {
+                        guard active() else { return false }
+                        return deadline.confirm(pageValid: pageValid) { valid in
+                            self.confirmSharing(network, device: device, valid: valid)
+                        }
+                    }
+                },
+                writing: { value in
+                    if value && !foreground() { return false }
+                    return DispatchQueue.main.sync {
+                        if !value {
+                            self.sharing.endWrite()
+                            return true
+                        }
+                        guard active(), deadline.elapsed() < .seconds(60) else { return false }
+                        return self.sharing.beginWrite(otherWrite: self.writing)
+                    }
+                })
+            let result = computerWiFi.run(body, service: service, window: context)
+            DispatchQueue.main.async {
+                self.sharing.finish()
+                reply(result, nil)
+            }
+        }
+    }
+
+    // Only after an explicit preview with no visible SSID. Never start location updates.
+    private func requestNetworkAccess(_ deadline: SharingDeadline, active: () -> Bool, pageValid: () -> Bool) -> Bool {
+        let requested = DispatchQueue.main.sync {
+            guard active(), locationAccess.authorizationStatus == .notDetermined else { return false }
+            return deadline.startPermission { locationAccess.requestWhenInUseAuthorization() }
+        }
+        guard requested else { return false }
+        return deadline.permission {
+            DispatchQueue.main.sync {
+                guard pageValid() else { return false }
+                let status = locationAccess.authorizationStatus
+                return status == .notDetermined ? nil : status == .authorizedAlways
+            }
+        }
+    }
+
+    private func confirmSharing(_ network: ActiveWiFi, device: USBDevice, valid: @escaping () -> Bool) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Remplacer les réglages Wi-Fi de l’imprimante ?"
+        let detail = network.auth == "OPEN"
+            ? "Ce réseau ouvert ne chiffre pas les échanges."
+            : "Le Mac demandera le mot de passe au trousseau et le transmettra à cette imprimante par USB."
+        alert.informativeText = """
+        Réseau « \(network.ssid) » (\(network.auth))
+        Imprimante USB \(device.model) · \(device.id)
+
+        \(detail) Le réseau doit être disponible en 2,4 GHz. L’adresse IP sera attribuée automatiquement (DHCP).
+        """
+        alert.addButton(withTitle: "Annuler")
+        alert.addButton(withTitle: "Transmettre")
+        let timeout = Timer(timeInterval: 0.1, repeats: true) { _ in
+            if NSApp.modalWindow === alert.window && !valid() {
+                NSApp.abortModal()
+            }
+        }
+        RunLoop.main.add(timeout, forMode: .modalPanel)
+        defer { timeout.invalidate() }
+        return valid() && alert.runModal() == .alertSecondButtonReturn
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -118,31 +237,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if writing { showFailure("L’interface a été interrompue. Relisez les réglages de l’imprimante avant tout nouvel envoi.") }
+        generation += 1
+        if writing || sharing.writing { showFailure("L’interface a été interrompue. Relisez les réglages de l’imprimante avant tout nouvel envoi.") }
         writing = false
         load()
     }
 
     private func mayClose() -> Bool {
-        guard writing else { return true }
+        guard writing || sharing.writing else { return true }
         let alert = NSAlert()
         alert.messageText = "Enregistrement en cours"
         alert.informativeText = "En quittant maintenant, les réglages risquent de ne pas être vérifiés."
         alert.addButton(withTitle: "Attendre")
         alert.addButton(withTitle: "Quitter quand même")
-        return alert.runModal() == .alertSecondButtonReturn
+        guard alert.runModal() == .alertSecondButtonReturn else { return false }
+        // Closing the last window also triggers applicationShouldTerminate.
+        writing = false
+        sharing.endWrite()
+        return true
     }
+
+    private func detachView() {
+        guard let view else { return }
+        generation += 1
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "printer", contentWorld: .page)
+        view.navigationDelegate = nil
+        window.contentView = nil
+        self.view = nil
+    }
+
+    func windowWillClose(_ notification: Notification) { detachView() }
+    func applicationWillTerminate(_ notification: Notification) { detachView() }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         mayClose() ? .terminateNow : .terminateCancel
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard mayClose() else { return false }
-        writing = false
-        return true
+        mayClose()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard view != nil else { return false }
         window?.makeKeyAndOrderFront(nil)
         return true
     }

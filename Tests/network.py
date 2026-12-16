@@ -55,6 +55,47 @@ class Device(socketserver.BaseRequestHandler):
                     sock.sendall(data[3:])
 
 
+class TestRequest(unittest.TestCase):
+    def test_computer_wifi_window_only(self):
+        for action in ("computer_wifi_preview", "computer_wifi_apply"):
+            with self.subTest(action=action):
+                result = subprocess.run([str(APP), "--request"], input=json.dumps({"action": action}).encode(),
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 1)
+                reply = json.loads(result.stdout)
+                self.assertIs(reply["ok"], False)
+                self.assertEqual(reply["data"]["code"], "invalid")
+                # A missing destination would also be invalid. Reject the action itself.
+                self.assertEqual(reply["data"]["error"], "Action inconnue.")
+
+    def test_request_size(self):
+        request = b'{"action":"validate_wifi","ssid":"Cafe","auth":"OPEN"}'
+        for size in (len(request), 32768, 32769, 40000):
+            with self.subTest(size=size), subprocess.Popen(
+                    [str(APP), "--request"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                try:
+                    process.stdin.write(request[:12])
+                    process.stdin.flush()
+                    time.sleep(.05)
+                    try:
+                        process.stdin.write(request.ljust(size)[12:])
+                        process.stdin.flush()
+                    except BrokenPipeError:
+                        if size <= 32769:
+                            raise
+                    if size <= 32768:
+                        process.stdin.close()
+                    # Oversize input must fail even while the writer remains open.
+                    self.assertEqual(process.wait(timeout=5), int(size > 32768))
+                    reply = json.load(process.stdout)
+                    self.assertIs(reply["ok"], size <= 32768)
+                    if size > 32768:
+                        self.assertEqual(reply["data"]["code"], "invalid")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+
+
 class TestTCP(unittest.TestCase):
     def setUp(self):
         server = self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Device)
@@ -85,6 +126,7 @@ class TestTCP(unittest.TestCase):
 
     def test_fragmented_status(self):
         status = self.call("status")
+        self.assertIs(status["escpos_responsive"], True)
         self.assertEqual(status["serial"], "SERIAL-8888")
         self.assertEqual(status["mode"], "ap")
         self.assertEqual(status["ip"], "192.168.10.1")

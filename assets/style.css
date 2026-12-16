@@ -139,7 +139,7 @@ dialog::backdrop { background: #11213c50; -webkit-backdrop-filter: blur(3px); ba
 .dialog-head { display: flex; align-items: center; gap: 20px; justify-content: space-between }
 .dialog-head h2 { font-size: 19px }
 .dialog-head button { color: var(--muted) }
-#dialog-body:not(:empty) { white-space: pre-line; font-size: 14px; color: var(--muted); margin-top: 11px; line-height: 1.55 }
+#dialog-body:not(:empty) { white-space: pre-wrap; font-size: 14px; color: var(--muted); margin-top: 11px; line-height: 1.55 }
 dialog .tool-row { justify-content: flex-end }
 #network .tool-row { justify-content: space-between }
 #networks, #hosts:not(:empty), #diagnostic { max-height: 47vh; overflow-y: auto; margin: 15px -4px 0; padding: 0 4px }
@@ -153,7 +153,7 @@ pre { white-space: pre-wrap; overflow-y: auto; max-height: 36vh; margin-top: 17p
 .inline { margin-top: 14px; display: flex; align-items: center; gap: 8px; font-weight: 400 }
 .inline input { width: 15px; height: 15px; accent-color: var(--accent) }
 #progress-view, #done-view { display: flex; flex-direction: column; min-height: min(420px, 65vh); align-items: center; text-align: center; justify-content: center }
-#progress-view p, #done-view p { max-width: 430px; font-size: 15px; color: var(--muted); line-height: 1.55; margin: 13px 0 0; white-space: pre-line }
+#progress-view p, #done-view p { max-width: 430px; font-size: 15px; color: var(--muted); line-height: 1.55; margin: 13px 0 0; white-space: pre-wrap }
 #progress-view .elapsed { font-size: 13px; font-variant-numeric: tabular-nums }
 #done-view .tool-row { justify-content: center; margin-top: 24px }
 .big-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: var(--tint); color: var(--accent); margin: 0 auto 21px }
@@ -182,6 +182,14 @@ pre { white-space: pre-wrap; overflow-y: auto; max-height: 36vh; margin-top: 17p
   .device-actions button { padding: 8px 5px }
 }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 0s !important; transition: none !important } }
+#computer-wifi { width: 100%; margin-top: 16px; color: var(--accent); background: var(--tint); border-color: transparent; box-shadow: none }
+#computer-wifi:not(:disabled):hover { color: var(--hover); border-color: currentColor }
+@media (max-height: 690px) {
+  #computer-wifi { margin-top: 12px; padding: 7px }
+  #wifi-view .field { margin-top: 13px }
+  #wifi-view #encryption { margin-top: 12px }
+  #save { margin-top: 16px }
+}
 #module-warning { color: var(--warn); background: var(--warn-bg) }
 #dialog-title { overflow-wrap: anywhere }
 #done-view .tool-row button { padding-left: 11px; padding-right: 11px }
@@ -190,7 +198,11 @@ pre { white-space: pre-wrap; overflow-y: auto; max-height: 36vh; margin-top: 17p
   input:not([type=checkbox]), select, .input-group { height: 38px }
   .input-group input:not([type=checkbox]) { height: 100% }
   .callout { padding: 8px 11px; margin-top: 12px }
-  #page { padding-top: 15px; padding-bottom: 10px }
+  #page { padding-top: 12px; padding-bottom: 8px }
+  #wifi-view h1 { font-size: 23px }
+  #wifi-view .subtitle { margin-top: 3px }
+  #wifi-view .field, #wifi-view #encryption, #computer-wifi, #ethernet { margin-top: 9px }
+  #wifi-view #save { margin-top: 12px; padding-block: 9px }
   .field { margin-top: 11px }
   button.wide { margin-top: 14px; padding-top: 10px; padding-bottom: 10px }
   .footnote { margin-top: 7px }

@@ -69,14 +69,24 @@ internal sealed partial class Printer(ITransport transport, Timing clock, Action
     public void Send(string verb, string name, string? value = null)
     {
         Settings.ValidateName(name);
-        string text = $"{verb} \"{name}\"";
-        if (value != null)
-        {
-            Settings.ValidateText(value, "La valeur");
-            text += $" \"{value}\"";
-        }
+        string header = $"{Prefix}{verb} \"{name}\"";
         log($"{verb} {name}"); // Never include values, packet dumps or password echoes.
-        transport.Write(Encoding.ASCII.GetBytes(Prefix + text + "\r\n"));
+        if (value == null)
+        {
+            transport.Write(Encoding.ASCII.GetBytes(header + "\r\n"));
+            return;
+        }
+        Settings.ValidateText(value, "La valeur");
+        // Avoid immutable strings containing the whole command and its password.
+        byte[] frame = new byte[header.Length + 2 + value.Length + 3];
+        try
+        {
+            int position = Encoding.ASCII.GetBytes(header + " \"", frame);
+            position += Encoding.ASCII.GetBytes(value, frame.AsSpan(position));
+            "\"\r\n"u8.CopyTo(frame.AsSpan(position));
+            transport.Write(frame);
+        }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(frame); }
     }
 
     private static string Decode(byte[] bytes)
@@ -112,7 +122,7 @@ internal sealed partial class Printer(ITransport transport, Timing clock, Action
 
     private string Interface()
     {
-        string mode = Get("switch_wifi_eth", 750).ToLowerInvariant();
+        string mode = Setting("switch_wifi_eth", 750).ToLowerInvariant();
         return mode is "eth" or "wifi" ? mode : "";
     }
 

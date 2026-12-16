@@ -39,6 +39,7 @@ final class Mock: Transport {
     var silent = Set<String>(), refuse = Set<String>(), ignore = Set<String>()
     var disconnectedOn = "", disconnected = false
     var allSilent = false
+    var answers: [String: String] = [:]
     var scan = "1\tCafe\tWPA2-PSK\tAES\t-41\r\n2\tCafe\tWPA2PSK\tAES\r3\tLibre\tOPEN\t-77\n4\t\tWEP\r\n"
     var timing: Timing { Timing(now: { self.time }, sleep: { self.time += $0 }) }
     var printer: Printer { Printer(self, clock: timing) }
@@ -76,7 +77,8 @@ final class Mock: Transport {
         else if name == "reset_printer" { interface = staged["switch_wifi_eth"] ?? "" }
         if silent.contains(name) && !text.hasPrefix("getval") { return }
         if silent.contains("get_" + name) && text.hasPrefix("getval") { return }
-        let payload = Array((result + "\0").utf8)
+        if !text.hasPrefix("setval") { result = answers[name] ?? result }
+        let payload = Array((result.hasSuffix("\r\n") ? result : result + "\0").utf8)
         replies += [[], [], Array(payload.prefix(4)), [], [], Array(payload.dropFirst(4))]
     }
     func run(_ action: String, params: Object = [:], base: Object = sample) -> Object {
@@ -173,7 +175,7 @@ test("État HPRT même sans réponse au statut ESC/POS") {
     let m = Mock()
     m.silent = ["status"]
     let s = try data(m.run("status"))
-    try check(s["alive"] as? Bool == true && s.text("mode") == "ap" && s.text("ssid") == "AP TP85")
+    try check(s["alive"] as? Bool == true && s["escpos_responsive"] as? Bool == false && s.text("mode") == "ap" && s.text("ssid") == "AP TP85")
 }
 test("Aucune IP Wi-Fi annoncée quand Ethernet actif") {
     let m = Mock()
@@ -273,6 +275,27 @@ test("Erreur explicite et absence de confirmation de clé empêchent la validati
     _ = try data(m.run("wifi"), "unconfirmed")
     try check(!m.writes.contains("do \"wifi_update_params\""))
 }
+test("Interface et module Wi-Fi normalisés sans toucher au SSID") {
+    let m = Mock()
+    m.interface = " eth \r\n"
+    _ = try data(m.run("wifi"), "ethernet")
+    try check(!m.writes.contains { $0.hasPrefix("setval") })
+    m.interface = " wifi "
+    m.silent = ["wifi_read_params", "wifi_sta_name", "wifi_dhcp"]
+    m.answers = ["wifi_mac": " 6C:C4:12:34:56:78 ", "wifi_mode": " 2\r\n", "wifi_dhcp": " enable "]
+    let expected = try data(m.run("wifi"))["expected"] as? [String: String]
+    try check(expected?["switch_wifi_eth"] == "wifi" && m.saved["wifi_sta_name"] == sample.text("ssid"))
+}
+test("Canal AP sans accusé, valeur indisponible ou refus") {
+    for reply in ["", "-", "?", " ", "ERROR", " FAIL ", "NG", "OK"] {
+        let m = Mock()
+        m.silent = ["wifi_ap_channel"]
+        m.answers["wifi_ap_channel"] = reply
+        let accepted = ["", "-", "?", " "].contains(reply)
+        _ = try data(m.run("ap"), accepted ? nil : "unconfirmed")
+        try check(m.writes.contains("do \"wifi_update_params\"") == accepted)
+    }
+}
 test("Écriture silencieuse contrôlée avant validation") {
     let m = Mock()
     m.silent = ["wifi_sta_name"]
@@ -303,6 +326,8 @@ test("SSID et clé invalides bloqués avant toute écriture") {
     for params: Object in [["ssid": ""], ["ssid": " "], ["ssid": "Nom\nTest"], ["ssid": "Réseau"], ["ssid": String(repeating: "W", count: 33)],
                            ["password": "short"], ["password": "bad\"value!"], ["password": "abcdefgh\0"], ["password": String(repeating: "g", count: 64)],
                            ["auth": "WPA3"], ["auth": "SHARED", "password": "12345", "wep_keyid": "5"], ["encry": "ABC"],
+                           ["static_ip": "10.0.0.1"], ["static_ip": "10.0.0.1", "gateway": "10.0.0.2"],
+                           ["static_ip": "10.0.0.1", "netmask": "255.255.255.0"],
                            ["static_ip": "192.999.10.0"], ["static_ip": "0.0.0.0"], ["static_ip": "10.0.0.1", "netmask": "255.0.0.0", "gateway": "11.0.0.2"]] {
         let m = Mock()
         _ = try data(m.run("wifi", params: params), "invalid")
@@ -320,9 +345,12 @@ test("Réseau ouvert, clé WEP et clé hexadécimale") {
 }
 test("IP fixe, masque et passerelle") {
     let m = Mock()
-    let r = try data(m.run("wifi", params: ["static_ip": "192.168.4.42", "netmask": "255.255.255.0", "gateway": "192.168.4.1"]))
+    let r = try data(m.run("wifi", params: ["static_ip": " 192.168.4.42\r\n", "netmask": " 255.255.255.0\r\n", "gateway": " 192.168.4.1\r\n"]))
+    try check(m.saved["wifi_dhcp"] == "disable" && m.saved["wifi_gatew"] == "192.168.4.1" && m.saved["wifi_netmask"] == "255.255.255.0")
     let s = try data(m.run("verify", params: ["expected": r["expected"]!]))
     try check(s["verified"] as? Bool == true && s.text("ip") == "192.168.4.42")
+    _ = try data(m.run("wifi", params: ["static_ip": " \r\n"]))
+    try check(m.saved["wifi_dhcp"] == "enable")
 }
 test("Point d’accès et contrôle du canal") {
     let m = Mock()
@@ -346,6 +374,38 @@ test("Vérification d’identité réseau avant toute opération") {
     _ = try data(m.run("wifi", params: ["mode": "net", "serial": "Other"]), "changed")
     try check(!m.writes.contains { $0.hasPrefix("setval") })
     _ = try data(m.run("identify", params: ["mode": "net", "serial": settings["serial_no"]!]))
+}
+test("Redémarrage après bascule refusé, silencieux ou interrompu") {
+    for reply in ["ERROR", "NG", "", "disconnect"] {
+        let m = Mock()
+        if reply == "disconnect" { m.disconnectedOn = "reset_printer" }
+        else { m.answers["reset_printer"] = reply }
+        let refused = ["ERROR", "NG"].contains(reply)
+        let result = try data(m.run("switch", params: ["target": "eth"]), refused ? "refused" : nil)
+        if !refused { try check(result["pending"] as? Bool == true) }
+        try check(m.writes.filter { $0 == "do \"reset_printer\"" }.count == 1)
+    }
+}
+test("Accusé des commandes de configuration sans nouvel envoi") {
+    for (action, name) in [("config_page", "configguration_page"), ("wifi_default", "wifi_default")] {
+        for reply in ["ERROR", "FAIL", "NG", "OK", ""] {
+            let m = Mock()
+            if reply.isEmpty { m.silent = [name] }
+            else { m.answers[name] = reply }
+            let refused = !reply.isEmpty && reply != "OK"
+            let result = try data(m.run(action), refused ? "refused" : nil)
+            if !refused { try check(result["acknowledged"] as? Bool == (reply == "OK")) }
+            if reply.isEmpty { try check(result.text("message").contains("sans confirmation")) }
+            try check(m.writes == ["do \"\(name)\""] && m.replies.joined().isEmpty)
+        }
+        let m = Mock()
+        m.disconnectedOn = name
+        if action == "wifi_default" {
+            let result = try data(m.run(action))
+            try check(result["acknowledged"] as? Bool == false && result.text("message").contains("redémarrage"))
+        } else { _ = try data(m.run(action), "absent") }
+        try check(m.writes.count == 1)
+    }
 }
 test("Ticket de test et page de configuration séparés des réglages") {
     let m = Mock()
@@ -405,6 +465,9 @@ test("Réponse continue et volume excessif sont bornés") {
     m.replies = [Array(repeating: 1, count: 131073)]
     try rejects("protocol") { _ = try m.printer.collect(timeout: 1.0) }
 }
+
+transportTests()
+computerWiFiTests()
 
 print("\(cases) scénarios, \(failures) échec(s).")
 if failures > 0 { exit(1) }

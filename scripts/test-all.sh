@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export USB_ROOT="$PWD/.build/usb-universal"
 ./scripts/test.sh
+/usr/bin/python3 -B Tests/cli.py
+/usr/bin/python3 -B Tests/release.py
 dotnet build Tests/Windows/Tests.csproj -c Release --disable-build-servers -warnaserror
 Tests/windows-engine.sh
 /usr/bin/python3 -B Tests/network.py

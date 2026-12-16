@@ -21,6 +21,22 @@ final class Service {
         return try TCPTransport(ip: request.text("ip"), port: port)
     }
 
+    // Window-only operations. Deliberately unreachable from run() and --request.
+    func confirmedUSB(id: String, session: String) throws -> USBDevice {
+        guard !id.isEmpty, !session.isEmpty,
+              let selected = try? USBDevice.select(devices(), id: id, session: session),
+              selected.id == id else {
+            throw Issue("L’imprimante USB a changé. Vérifiez la sélection.", "changed")
+        }
+        return selected
+    }
+
+    func applyComputerWiFi(_ plan: WiFiPlan, to device: USBDevice, beforeWrite: () throws -> Void) throws -> Object {
+        let printer = Printer(try open(["mode": "usb"], device), clock: clock)
+        try printer.drain()
+        return try printer.apply(plan, beforeWrite: beforeWrite)
+    }
+
     func run(_ request: Object) -> Object {
         var lines = [String]()
         let verbose = request["verbose"] as? Bool == true
@@ -106,13 +122,19 @@ final class Service {
             let text = "TP85 Tool - Test depuis le Mac\n\(date.string(from: Date()))\n\n\n\n\n"
             try transport.write([0x1b, 64, 0x1b, 97, 1] + text.utf8 + [0x1d, 86, 66, 0])
             return ["message": "Ticket de test envoyé."]
-        case "config_page":
-            // Spelling used by the firmware.
-            try p.send("do", "configguration_page")
-            return ["message": "Page de configuration demandée."]
-        case "wifi_default":
-            try p.send("do", "wifi_default")
-            return ["message": "Demande de réinitialisation Wi-Fi envoyée."]
+        case "config_page", "wifi_default":
+            let reset = action == "wifi_default"
+            let label = reset ? "Réinitialisation Wi-Fi" : "Page de configuration"
+            // Firmware spelling. Only a disconnect after a complete write can indicate a restart.
+            try p.send("do", reset ? "wifi_default" : "configguration_page")
+            let reply: String
+            do { reply = try p.response(timeout: 3) }
+            catch let issue as Issue where reset && ["absent", "disconnected"].contains(issue.code) {
+                return ["acknowledged": false, "message": "Réinitialisation Wi-Fi demandée sans confirmation. Connexion interrompue, redémarrage possible."]
+            }
+            guard reply.isEmpty || Printer.isOK(reply) else { throw Issue("\(label) refusée par l’imprimante.", "refused") }
+            return ["acknowledged": !reply.isEmpty,
+                    "message": reply.isEmpty ? "\(label) demandée sans confirmation." : "\(label) demandée. Commande acceptée."]
         case "raw_get":
             return ["result": try p.get(name)]
         case "raw_set":
@@ -127,10 +149,20 @@ final class Service {
     }
 }
 
+private func readRequest() throws -> Object? {
+    let limit = 32768
+    var input = Data()
+    while input.count <= limit {
+        guard let chunk = try FileHandle.standardInput.read(upToCount: limit + 1 - input.count),
+              !chunk.isEmpty else { return try JSONSerialization.jsonObject(with: input) as? Object }
+        input.append(chunk)
+    }
+    return nil
+}
+
 func commandMode() {
-    let input = FileHandle.standardInput.readDataToEndOfFile()
     var result: Object
-    if input.count <= 32768, let body = try? JSONSerialization.jsonObject(with: input) as? Object {
+    if let body = try? readRequest() {
         result = Service().run(body)
     } else {
         result = ["ok": false, "data": ["error": "Requête JSON invalide.", "code": "invalid"]]

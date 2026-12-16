@@ -56,7 +56,31 @@ Test("Absence de réponse et délais bornés", m =>
 Test("Lecture sans accusé ESC/POS", m =>
 {
     m.Silent.Add("status");
-    Check(Call(m, "status").Flag("alive"));
+    var status = Call(m, "status");
+    Check(status.Flag("alive") && !status.GetProperty("escpos_responsive").GetBoolean());
+});
+Test("Interface et module Wi-Fi normalisés sans toucher au SSID", m =>
+{
+    m.Mode = " eth \r\n";
+    Call(m, "wifi", error: "ethernet");
+    Check(!m.Writes.Any(w => w.StartsWith("setval")));
+    m.Mode = " wifi ";
+    m.Silent = ["wifi_read_params", "wifi_sta_name", "wifi_dhcp"];
+    m.Answers = new() { ["wifi_mac"] = " 6C:C4:12:34:56:78 ", ["wifi_mode"] = " 2\r\n", ["wifi_dhcp"] = " enable " };
+    var expected = Call(m, "wifi").GetProperty("expected");
+    Check(expected.Text("switch_wifi_eth") == "wifi" && m.Saved["wifi_sta_name"] == "  Boutique  ");
+});
+Test("Canal AP sans accusé, valeur indisponible ou refus", _ =>
+{
+    foreach (string reply in new[] { "", "-", "?", " ", "ERROR", " FAIL ", "NG", "OK" })
+    {
+        var m = new Simulation();
+        m.Silent.Add("wifi_ap_channel");
+        m.Answers["wifi_ap_channel"] = reply;
+        bool accepted = reply is "" or "-" or "?" or " ";
+        Call(m, "ap", error: accepted ? null : "unconfirmed");
+        Check(m.Writes.Contains("do \"wifi_update_params\"") == accepted);
+    }
 });
 Test("Ethernet bloque la recherche et les écritures Wi-Fi", m =>
 {
@@ -155,6 +179,8 @@ Test("Rejet des entrées invalides avant connexion", m =>
         new { ssid = " " }, new { ssid = "Réseau" }, new { ssid = "x\ny" }, new { ssid = new string('a', 33) },
         new { password = "short" }, new { password = "bad\"value" }, new { password = new string('g', 64) },
         new { auth = "WPA3" }, new { auth = "SHARED", password = "12345", wep_keyid = 5 }, new { encry = "NONE" },
+        new { static_ip = "10.0.0.1" }, new { static_ip = "10.0.0.1", gateway = "10.0.0.2" },
+        new { static_ip = "10.0.0.1", netmask = "255.255.255.0" },
         new { static_ip = "0.0.0.0" }, new { static_ip = "123.4" }, new { static_ip = "10.0.0.1", gateway = "11.0.0.2", netmask = "255.0.0.0" },
         new { static_ip = "10.0.0.1", gateway = "10.0.0.2", netmask = "255.255.0.255" }
     }) Call(m, "wifi", invalid, "invalid");
@@ -172,8 +198,12 @@ Test("Réseau ouvert, clé WEP et clé hexadécimale", m =>
 });
 Test("IP fixe, masque et passerelle", m =>
 {
-    var r = Call(m, "wifi", new { static_ip = "192.168.2.44", netmask = "255.255.255.0", gateway = "192.168.2.1" });
+    var r = Call(m, "wifi", new { static_ip = " 192.168.2.44\r\n", netmask = " 255.255.255.0\r\n", gateway = " 192.168.2.1\r\n" });
+    Check(m.Saved["wifi_dhcp"] == "disable" && m.Saved["wifi_sta_ip"] == "192.168.2.44"
+        && m.Saved["wifi_gatew"] == "192.168.2.1" && m.Saved["wifi_netmask"] == "255.255.255.0");
     Check(Call(m, "verify", r).Flag("verified"));
+    Call(m, "wifi", new { static_ip = " \r\n" });
+    Check(m.Saved["wifi_dhcp"] == "enable");
 });
 Test("Point d’accès et contrôle du canal", m =>
 {
@@ -225,6 +255,387 @@ Test("Absence de module Wi-Fi", m =>
     Check(!Call(m, "status").Flag("wifi_module"));
     Call(m, "wifi", error: "module");
     Check(!m.Writes.Any(w => w.StartsWith("setval")));
+});
+Test("Redémarrage après bascule refusé, silencieux ou interrompu", _ =>
+{
+    foreach (string reply in new[] { "ERROR", "NG", "", "disconnect" })
+    {
+        var m = new Simulation();
+        if (reply == "disconnect") m.DisconnectOn = "reset_printer";
+        else m.Answers["reset_printer"] = reply;
+        bool refused = reply is "ERROR" or "NG";
+        var result = Call(m, "switch", new { target = "eth" }, refused ? "refused" : null);
+        if (!refused) Check(result.Flag("pending"));
+        Check(m.Writes.Count(w => w == "do \"reset_printer\"") == 1);
+    }
+});
+Test("Accusé des commandes de configuration sans nouvel envoi", _ =>
+{
+    foreach (var (action, name) in new[] { ("config_page", "configguration_page"), ("wifi_default", "wifi_default") })
+    {
+        foreach (string reply in new[] { "ERROR", "FAIL", "NG", "OK", "" })
+        {
+            var m = new Simulation();
+            if (reply == "") m.Silent.Add(name);
+            else m.Answers[name] = reply;
+            bool refused = reply is not ("" or "OK");
+            var result = Call(m, action, error: refused ? "refused" : null);
+            if (!refused) Check(result.GetProperty("acknowledged").GetBoolean() == (reply == "OK"));
+            if (reply == "") Check(result.Text("message").Contains("sans confirmation"));
+            Check(m.Writes.SequenceEqual([$"do \"{name}\""]) && m.Replies.All(bytes => bytes.Length == 0));
+        }
+        var restart = new Simulation { DisconnectOn = name };
+        if (action == "wifi_default")
+        {
+            var result = Call(restart, action);
+            Check(!result.Flag("acknowledged") && result.Text("message").Contains("redémarrage"));
+        }
+        else Call(restart, action, error: "absent");
+        Check(restart.Writes.Count == 1);
+    }
+});
+Test("Échec du rendu pendant la confirmation de fermeture", _ =>
+{
+    var state = new WindowState();
+    List<string> events = [];
+    void Report(string message)
+    {
+        Check(state.ConfirmingClose);
+        Check(!state.AllowClose(false, () => throw new Exception("Fermeture imbriquée.")));
+        events.Add(message);
+    }
+    Check(!state.AllowClose(true, () => false));
+    Check(events.Count == 0 && !state.Failed);
+    Check(state.AllowClose(true, () =>
+    {
+        events.Add("confirmation");
+        Check(!state.Fail("première panne", null, Report));
+        Check(!state.Fail("autre panne", null, Report));
+        Check(!state.AllowClose(false, () => throw new Exception("Dialogue imbriqué.")));
+        events.Add("non");
+        return false;
+    }));
+    Check(state.Failed && !state.ConfirmingClose);
+    Check(state.AllowClose(true, () => throw new Exception("Deuxième dialogue.")));
+    Check(events.SequenceEqual(["confirmation", "non", "première panne"]));
+});
+Test("Panne en mode de contrôle pendant une confirmation, diagnostic immédiat", _ =>
+{
+    var state = new WindowState();
+    using var stderr = new StringWriter();
+    void NoDialog(string _) => throw new Exception("Dialogue en mode de contrôle.");
+    Check(state.AllowClose(true, () =>
+    {
+        Check(!state.Fail("panne", stderr, NoDialog));
+        Check(stderr.ToString() == "panne" + Environment.NewLine);
+        return false;
+    }));
+    Check(stderr.ToString() == "panne" + Environment.NewLine);
+});
+Test("Fenêtre et taille minimale bornées au bureau, bordures et DPI compris", _ =>
+{
+    foreach (var (width, height) in new[] { (1366, 768), (1920, 1080) })
+    foreach (int percent in new[] { 100, 125, 150, 175, 200 })
+    {
+        int Pixels(int value) => value * percent / 100;
+        System.Drawing.Size Outer(int w, int h) => new(Pixels(w) + Pixels(16), Pixels(h) + Pixels(39));
+        var area = new System.Drawing.Rectangle(-width, 12, width, height - Pixels(48));
+        var desired = Outer(990, 670);
+        var minimum = Outer(790, 555);
+        var (bounds, min) = WindowState.Fit(area, desired, minimum);
+        Check(area.Contains(bounds) && bounds.Width == Math.Min(area.Width, desired.Width) &&
+              bounds.Height == Math.Min(area.Height, desired.Height));
+        Check(min.Width == Math.Min(bounds.Width, minimum.Width) && min.Height == Math.Min(bounds.Height, minimum.Height));
+        Check(Math.Abs((bounds.Left - area.Left) - (area.Right - bounds.Right)) <= 1 &&
+              Math.Abs((bounds.Top - area.Top) - (area.Bottom - bounds.Bottom)) <= 1);
+    }
+});
+Test("Partage annulé en attente et navigation pendant la lecture de Source", _ =>
+{
+    var state = new WindowState();
+    var queue = new SemaphoreSlim(0, 1);
+    bool active = true;
+    Task<Reply> Unexpected() => throw new Exception("Opération périmée exécutée.");
+    var pending = state.ShareAsync(queue, () => active, Unexpected);
+    Check(state.SharePending && !pending.IsCompleted);
+    active = false;
+    queue.Release();
+    Check(pending.GetAwaiter().GetResult() == null && !state.SharePending && queue.CurrentCount == 1);
+    queue.Dispose();
+    try { state.ShareAsync(queue, () => true, Unexpected).GetAwaiter().GetResult(); throw new Exception("File active."); }
+    catch (ObjectDisposedException) { Check(!state.SharePending); }
+    active = true;
+    Check(!WindowState.StillLocal(() => active, () => { active = false; return true; }));
+});
+Test("Une seule page locale active avant la fin du chargement", _ =>
+{
+    var offline = new LocalDocument(1, true, () => throw new Exception("Wi-Fi en mode de contrôle."));
+    offline.ContentLoading(1);
+    Check(offline.Loaded && offline.Wifi == null);
+    var s = new Sharing();
+    var next = new LocalDocument(2, false, () => s.Document.Wifi!);
+    next.ContentLoading(1);
+    Check(!next.Loaded);
+    next.ContentLoading(2);
+    Check(next.Loaded && next.Wifi != null && s.Queries == 0);
+    s.Call(false);
+    s.OnPrompt = () => s.Current = next;
+    s.Call(true, "cancelled");
+    Check(s.Reads == 0 && s.Printer.Writes.Count == 0);
+});
+Test("Partage réservé à la fenêtre et à une session USB exacte", m =>
+{
+    foreach (string action in new[] { "computer_wifi_preview", "computer_wifi_apply" })
+        Call(m, action, error: "invalid");
+    var s = new Sharing();
+    s.Call(false, "changed", new { mode = "net" });
+    s.Call(false, "changed", new { session = "" });
+    s.Call(false, "changed", new { usb_id = Simulation.First.Pair });
+    s.Call(false, "cancelled", new { ip = "127.0.0.1" });
+    s.Call(true, "changed");
+    Check(s.Queries == 0 && s.Reads == 0 && m.Writes.Count == 0);
+});
+Test("Un aperçu Wi-Fi ne survit pas au remplacement du branchement USB", _ =>
+{
+    var initial = Simulation.First with { Path = @"\\?\USB#MI_00" };
+    foreach (var replacement in new[] { initial with { Session = "121" }, initial with { Path = @"\\?\USB#MI_01" } })
+    {
+        var s = new Sharing { Device = initial };
+        s.Call(false);
+        s.Device = replacement;
+        s.Call(true, "changed");
+        s.Device = initial;
+        s.Call(true, "changed"); // A rejected request consumed the preview.
+        Check(s.Queries == 1 && s.Prompts == 0 && s.Reads == 0 && s.Opens == 0 && s.Printer.Writes.Count == 0);
+        s.Device = replacement;
+        s.Call(false);
+        s.Device = replacement with { Path = replacement.Path.ToLowerInvariant() };
+        Check(s.Call(true).Flag("pending") && s.Prompts == 1 && s.Reads == 1 && s.Opens == 1);
+    }
+    var missing = new Sharing { Device = initial with { Session = "" } };
+    missing.Call(false, "changed");
+    missing.Device = initial;
+    missing.Call(true, "changed");
+    Check(missing.Queries == 0 && missing.Prompts == 0 && missing.Reads == 0 && missing.Opens == 0);
+});
+Test("Partage WPA2 sur DHCP et vérification sans nouvel envoi", _ =>
+{
+    var s = new Sharing();
+    var preview = s.Call(false);
+    Check(preview.Text("ssid") == " Cafe " && s.Prompts == 0 && s.Reads == 0 && s.Printer.Writes.Count == 0);
+    var result = s.Call(true);
+    Check(s.Reads == 1 && s.Prompts == 1 && result.Flag("pending") && s.Guard.SequenceEqual([true, false]));
+    Check(s.Printer.Saved["wifi_dhcp"] == "enable" && s.Printer.Saved["wifi_sta_password"] == Sharing.Sentinel);
+    Check(Call(s.Printer, "verify", result).Flag("verified"));
+    s.Call(true, "changed");
+    Check(s.Printer.Writes.Count(w => w.Contains("wifi_sta_password")) == 1);
+});
+Test("Partage ouvert sans lecture de clé et filtre WPA personnel", _ =>
+{
+    var s = new Sharing { Network = ActiveWifi.FromConnection(Guid.Empty, "Cafe", "Cafe"u8, false, false, 1, 0) };
+    s.Call(false);
+    s.Call(true);
+    Check(s.Prompts == 1 && s.Reads == 0 && !s.Printer.Writes.Any(w => w.Contains("password")));
+    Check(ActiveWifi.FromConnection(Guid.Empty, "Cafe", "Cafe"u8, true, false, 4, 2).Cipher == "TKIP");
+    foreach (var (name, enterprise, auth, cipher) in new[] {
+        ("Cafe", false, 9, 4), ("Cafe", true, 7, 4), ("Cafe", false, 1, 1), ("Cafe", false, 6, 4),
+        ("Café", false, 7, 4), (new string('a', 33), false, 7, 4), (" ", false, 7, 4) })
+    {
+        try
+        {
+            ActiveWifi.FromConnection(Guid.Empty, "Cafe", System.Text.Encoding.UTF8.GetBytes(name), true, enterprise, auth, cipher);
+            throw new Exception("Connexion incompatible acceptée.");
+        }
+        catch (Issue error) when (error.Code == "computer_wifi") { }
+    }
+});
+Test("Fenêtre indisponible ou contrôle tardif après confirmation", _ =>
+{
+    var s = new Sharing();
+    s.Call(false);
+    s.OnPrompt = () => s.OnAvailable = () => s.Printer.Time += 45000;
+    s.Call(true, "cancelled");
+    Check(s.Prompts == 1 && s.Reads == 0 && s.Guard.Count == 0);
+    s.OnAvailable = null;
+    s.Call(false);
+    s.OnPrompt = null;
+    s.OnRead = () => s.OnAvailable = () => s.Printer.Time += 60000;
+    s.Call(true, "cancelled");
+    Check(s.Reads == 1 && s.Printer.Writes.Count == 0 && s.Guard.Count == 0);
+});
+Test("Annulation, changement de profil ou de session avant la clé", _ =>
+{
+    var s = new Sharing { Accept = false };
+    s.Call(false);
+    s.Call(true, "cancelled");
+    s.Accept = true;
+    s.Call(false);
+    s.Call(true, "wifi_changed", new { ssid = "Autre" });
+    s.Call(false);
+    s.OnPrompt = () => s.Printer.Time += 45000;
+    s.Call(true, "cancelled");
+    s.Call(false);
+    s.OnPrompt = () => s.Network = s.Network with { Profile = "Autre" };
+    s.Call(true, "wifi_changed");
+    s.Call(false);
+    s.OnPrompt = () => s.Device = s.Device with { Session = "121" };
+    s.Call(true, "changed");
+    s.Call(false);
+    s.OnPrompt = () => s.Current = null;
+    s.Call(true, "cancelled");
+    Check(s.Reads == 0 && s.Guard.Count == 0 && s.Printer.Writes.Count == 0);
+});
+Test("Clé refusée ou changement juste avant écriture", _ =>
+{
+    var s = new Sharing();
+    s.Call(false);
+    s.OnRead = () => throw new Exception(Sharing.Sentinel);
+    s.Call(true, "wifi_key");
+    s.Call(false);
+    s.OnRead = () => s.Printer.Time += 60000;
+    s.Call(true, "cancelled");
+    s.Call(false);
+    s.OnRead = () => s.Device = s.Device with { Session = "999" };
+    s.Call(true, "changed");
+    s.Call(false);
+    s.OnRead = null;
+    s.OnQuery = () => { if (s.Printer.Writes.Count > 0) s.Network = s.Network with { Ssid = "Autre" }; };
+    s.Call(true, "wifi_changed");
+    Check(!s.Printer.Writes.Any(w => w.StartsWith("setval")) && s.Guard.Count == 0);
+    s.OnQuery = null;
+    s.Printer.Refuse.Add("wifi_mode");
+    s.Call(false);
+    s.Call(true, "refused");
+    Check(s.Guard.SequenceEqual([true, false]));
+});
+Test("Session USB fondée sur une date d’arrivée FILETIME valide", _ =>
+{
+    const long arrival = 134000000000000000;
+    byte[] valid = BitConverter.GetBytes(arrival);
+    Check(Usb.Session(0x10, valid) == arrival.ToString());
+    var s = new Sharing();
+    foreach (var (type, bytes) in new[] { (0x12u, valid), (0x10u, Array.Empty<byte>()), (0x10u, new byte[8]),
+        (0x10u, BitConverter.GetBytes(-1L)), (0x10u, BitConverter.GetBytes(long.MaxValue)) })
+    {
+        string session = Usb.Session(type, bytes);
+        Check(session == "");
+        s.Device = s.Device with { Session = session };
+        s.Call(false, "changed");
+        s.Call(false, "changed", new { session = "7" });
+    }
+    Check(s.Queries == 0 && s.Reads == 0 && s.Printer.Writes.Count == 0);
+});
+Test("Chemin USB x64 et erreurs de détection", _ =>
+{
+    string path = Usb.ReadPath(buffer =>
+    {
+        if (buffer == null) return (false, 122, 12u);
+        Check(BitConverter.ToUInt32(buffer) == 8);
+        System.Text.Encoding.Unicode.GetBytes("USB\0").CopyTo(buffer, 4);
+        return (true, 0, 12u);
+    });
+    Check(path == "USB");
+    foreach (var (error, size) in new[] { (5, 12u), (122, 0u), (122, 65537u), (122, 12u) })
+    {
+        try
+        {
+            Usb.ReadPath(buffer => buffer == null ? (false, error, size) : (false, 5, size));
+            throw new Exception("Énumération partielle acceptée.");
+        }
+        catch (Issue issue) when (issue.Code == "usb") { }
+    }
+});
+Test("Changement de disponibilité de la session pendant l’ouverture USB manuelle", _ =>
+{
+    var device = Simulation.First with { Path = @"\\?\USB#MI_00" };
+    var unavailable = device with { Session = "" };
+    UsbTransport.VerifyOpened(unavailable, [unavailable]);
+    foreach (var (before, after) in new[] { (unavailable, device), (device, unavailable) })
+    {
+        try
+        {
+            UsbTransport.VerifyOpened(before, [after]);
+            throw new Exception("Changement de session accepté.");
+        }
+        catch (Issue issue) when (issue.Code == "changed") { }
+    }
+});
+Test("Interface USB composée et erreurs génériques distinctes du débranchement", _ =>
+{
+    var device = Simulation.First with { Path = @"\\?\USB#MI_00" };
+    UsbTransport.VerifyOpened(device, [device]);
+    try
+    {
+        UsbTransport.VerifyOpened(device, [device with { Path = @"\\?\USB#MI_01" }]);
+        throw new Exception("Interface différente acceptée.");
+    }
+    catch (Issue issue) when (issue.Code == "changed") { }
+    Check(UsbTransport.Failure(6).Code == "usb" && UsbTransport.Failure(31).Code == "usb");
+    Check(UsbTransport.Failure(1167).Code == "absent");
+});
+Test("Profil Windows persistant en connexion manuelle et automatique", _ =>
+{
+    foreach (int mode in new[] { 0, 4 }) Check(WindowsWifi.PersistentProfile(mode, "Cafe") == "Cafe");
+    foreach (int mode in new[] { 1, 2, 3, 5, 6, -1 }) Check(WindowsWifi.PersistentProfile(mode, "Cafe") == "");
+});
+Test("Profil Windows XML factice, chiffré ou incohérent", _ =>
+{
+    string Key(string locked, string profile, string ssid, string oneX = "<useOneX>false</useOneX>") =>
+        WindowsWifi.ParseKey(System.Text.Encoding.Unicode.GetBytes(Sharing.ProfileXml(locked, profile, ssid, oneX)), Sharing.Personal);
+    const string hex = "204361666520";
+    const string clear = "<protected>false</protected>";
+    Check(Key(clear, "Profil local", hex) == Sharing.Sentinel);
+    Check(Key(clear, "Profil local", hex, "") == Sharing.Sentinel);
+    Check(Key(clear, "Profil local", hex, "<useOneX>0</useOneX>") == Sharing.Sentinel);
+    void Reject(string flag = clear, string profile = "Profil local", string ssid = hex, string oneX = "")
+    {
+        var s = new Sharing();
+        s.Call(false);
+        s.OnRead = () => Key(flag, profile, ssid, oneX);
+        s.Call(true, "wifi_key");
+        Check(s.Printer.Writes.Count == 0 && s.Guard.Count == 0);
+    }
+    Reject(profile: "Autre");
+    Reject(ssid: "00");
+    foreach (string flag in new[] { "", "<protected/>", "<protected>true</protected>", "<protected>1</protected>",
+                                   clear + "<protected>true</protected>" }) Reject(flag);
+    foreach (string oneX in new[] { "<useOneX>true</useOneX>", "<useOneX>1</useOneX>", "<useOneX/>",
+                                    "<useOneX>false</useOneX><useOneX>true</useOneX>" }) Reject(oneX: oneX);
+});
+Test("Profil XML illisible, SSID altéré et feuilles ambiguës", _ =>
+{
+    string valid = Sharing.ProfileXml("<protected>false</protected>", Sharing.Personal.Profile, "204361666520");
+    void RejectXml(string xml, ActiveWifi? network = null)
+    {
+        try
+        {
+            WindowsWifi.ParseKey(System.Text.Encoding.Unicode.GetBytes(xml), network ?? Sharing.Personal);
+            throw new Exception("Profil XML non conforme accepté.");
+        }
+        catch (Issue error) when (error.Code == "wifi_key") { Check(!error.Message.Contains(Sharing.Sentinel)); }
+    }
+    var unsupported = Sharing.Personal with { Ssid = " Café " };
+    RejectXml(valid.Replace("204361666520", "204361663F20"), unsupported);
+    RejectXml(valid.Replace("204361666520", "20436166C3A920"), unsupported);
+    RejectXml(valid.Replace("</SSID>", "<name>Autre</name></SSID>"));
+    RejectXml(valid.Replace("</SSID>", "<name> Ca<x/>fe </name></SSID>"));
+    RejectXml("");
+    RejectXml("<WLANProfile>");
+    RejectXml("<!DOCTYPE WLANProfile>" + valid);
+    RejectXml(valid.Replace(Sharing.Sentinel, new string('A', 262145)));
+    RejectXml(valid.Replace(Sharing.Sentinel, ""));
+    RejectXml(valid.Replace($"<keyMaterial>{Sharing.Sentinel}</keyMaterial>", "<keyMaterial/>"));
+    foreach (string value in new[] { "Profil local", "204361666520", "WPA2PSK", "AES", "passPhrase", Sharing.Sentinel })
+        RejectXml(valid.Replace(value, value.Insert(1, "<x/>")));
+});
+Test("Authentification refusée avant tout accès au profil Windows", _ =>
+{
+    foreach (var network in new[] { Sharing.Personal with { Auth = "WPA3SAE" }, Sharing.Personal with { Auth = "WPA2" },
+                                    Sharing.Personal with { Auth = "OPEN" }, Sharing.Personal with { Profile = "" } })
+    {
+        try { WindowsWifi.ReadKey(network); throw new Exception("Authentification non conforme acceptée."); }
+        catch (Issue error) when (error.Code == "wifi_key") { }
+    }
 });
 Console.WriteLine($"{count} scénarios du moteur Windows validés.");
 return 0;

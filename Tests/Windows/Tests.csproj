@@ -7,5 +7,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Windows/Core/*.cs" />
+    <Compile Include="../../Windows/ComputerWifi.cs" />
+    <Compile Include="../../Windows/Usb.cs" />
   </ItemGroup>
+  <Target Name="StampReleaseTests" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <Touch Files="$(TargetDir)Tests.build-stamp" AlwaysCreate="true" />
+  </Target>
 </Project>

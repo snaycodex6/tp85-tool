@@ -54,8 +54,17 @@ def parser():
 
 def call(body):
     reply = run_action(body)
-    if body.get("verbose") and reply.get("log") and reply["ok"]:
-        print(reply["log"], file=sys.stderr)
+    if body.get("verbose") and reply.get("log"):
+        log = reply["log"]
+        if not reply["ok"]:
+            # Les deux moteurs terminent le journal par l’erreur affichée par l’appelant.
+            error = reply["data"]["error"]
+            if log == error:
+                log = ""
+            elif log.endswith("\n" + error):
+                log = log[:-len(error) - 1]
+        if log:
+            print(log, file=sys.stderr)
     if not reply["ok"]:
         raise RuntimeError(reply["data"]["error"])
     return reply["data"]
@@ -78,7 +87,11 @@ def verify(connection, receipt):
                     return
             else:
                 data = call(dict(connection, action="status"))
-                if data["interface"] == receipt["interface"]:
+                target = receipt["interface"]
+                # readOK concerne la lecture du module Wi-Fi, indisponible en Ethernet.
+                if data.get("interface") == target and (
+                    target != "wifi" or (data.get("readOK") and data.get("wifi_module"))
+                ):
                     print("Interface active :", data["interface"])
                     return
         except RuntimeError as error:
@@ -93,7 +106,7 @@ def main():
     args = cli.parse_args()
     connection = {"mode": "usb" if args.usb else "net", "verbose": args.verbose}
     if args.list_usb or args.usb:
-        devices = call({"action": "detect_usb"})["devices"]
+        devices = call({"action": "detect_usb", "verbose": args.verbose})["devices"]
         if args.list_usb:
             for device in devices:
                 print(device["id"], device["name"])
@@ -122,7 +135,9 @@ def main():
         else:
             body["password"] = getpass.getpass("Mot de passe Wi-Fi" + (" (vide pour un point d’accès ouvert)" if action == "ap" else "") + " : ")
     result = call(body)
-    if action in ("wifi", "ap", "switch"):
+    if action == "switch" and result.get("pending") is False:
+        print("Interface déjà active :", result["interface"])
+    elif action in ("wifi", "ap", "switch"):
         verify(connection, result)
     elif action == "scan":
         for net in result["networks"]:

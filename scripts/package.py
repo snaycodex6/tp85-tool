@@ -63,25 +63,43 @@ def verify_windows(archive, version, build):
         require(name in exe, f"Composant Windows absent ({name.decode()}).")
 
 
-def package(version, build):
+def artifacts(version):
     out = Path("dist") / f"v{version}"
-    out.mkdir(parents=True, exist_ok=True)
-    mac = out / f"TP85-Tool-{version}-macOS-universal.zip"
-    win = out / f"TP85-Tool-{version}-Windows-x64.zip"
-    hashes = out / "SHA256SUMS.txt"
-    subprocess.run(["ditto", "-c", "-k", "--keepParent", "--norsrc", "--noextattr", "--noacl",
-                    "TP85 Tool.app", mac], check=True)
+    return {
+        target: (out / target / f"TP85-Tool-{version}-{suffix}.zip", out / target / "SHA256SUMS.txt")
+        for target, suffix in (("windows", "Windows-x64"), ("macos", "macOS-universal"))
+    }
+
+
+def checksum(archive):
+    return f"{digest(archive)}  {archive.name}\n"
+
+
+def package(version, build, reuse=()):
+    files = artifacts(version)
+    for archive, _ in files.values():
+        archive.parent.mkdir(parents=True, exist_ok=True)
+    mac, win = files["macos"][0], files["windows"][0]
+    if "macos" not in reuse:
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", "--norsrc", "--noextattr", "--noacl",
+                        "TP85 Tool.app", mac], check=True)
     verify_mac(mac, version, build)
-    base = Path(".build/windows")
-    with zipfile.ZipFile(win, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.write(base / "TP85Tool.exe", "TP85Tool.exe")
-        for name in ("Notices.txt", "Dotnet-LICENSE.TXT", "Dotnet-THIRD-PARTY-NOTICES.TXT",
-                     "WebView2-LICENSE.txt", "WebView2-NOTICE.txt", "WindowsDesktop-LICENSE.txt"):
-            archive.write(base / "Licences" / name, "Licences/" + name)
+    if "windows" not in reuse:
+        base = Path(".build/windows")
+        with zipfile.ZipFile(win, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.write(base / "TP85Tool.exe", "TP85Tool.exe")
+            for name in ("Notices.txt", "Dotnet-LICENSE.TXT", "Dotnet-THIRD-PARTY-NOTICES.TXT",
+                         "WebView2-LICENSE.txt", "WebView2-NOTICE.txt", "WindowsDesktop-LICENSE.txt"):
+                archive.write(base / "Licences" / name, "Licences/" + name)
     verify_windows(win, version, build)
-    hashes.write_text("".join(f"{digest(path)}  {path.name}\n" for path in (mac, win)), encoding="utf-8")
-    print(hashes.read_text(), end="", flush=True)
-    return mac, win, hashes
+    for key, (archive, hashes) in files.items():
+        line = checksum(archive)
+        if key in reuse:
+            require(hashes.read_bytes() == line.encode(), f"Empreinte locale modifiée pour {key}.")
+        else:
+            hashes.write_text(line, encoding="utf-8")
+        print(line, end="", flush=True)
+    return files
 
 
 if __name__ == "__main__":

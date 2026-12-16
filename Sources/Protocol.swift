@@ -97,7 +97,15 @@ final class Printer {
         }
         // Never log values or raw packets (including password echoes).
         log("\(verb) \(name)")
-        try transport.write(Self.prefix + text.utf8 + [13, 10])
+        var frame = Self.prefix + text.utf8 + [13, 10]
+        defer {
+            if name.contains("password") {
+                frame.withUnsafeMutableBytes { raw in
+                    _ = memset_s(raw.baseAddress, raw.count, 0, raw.count)
+                }
+            }
+        }
+        try transport.write(frame)
     }
 
     static func decode(_ bytes: [UInt8]) -> String {

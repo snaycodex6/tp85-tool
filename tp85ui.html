@@ -60,6 +60,9 @@
             <i data-icon="info"></i>
             <div><b>Module Wi-Fi non détecté</b><p>Vérifiez que votre modèle dispose du Wi-Fi, puis actualisez son état après le démarrage.</p></div>
           </div>
+          <button type="button" id="computer-wifi" data-connected hidden>
+            <i data-icon="wifi"></i>Utiliser le Wi-Fi de cet ordinateur
+          </button>
           <form id="sta" autocomplete="off" novalidate>
             <div class="field">
               <div class="label-bar">
@@ -155,7 +158,12 @@
           <details class="tool">
             <summary><i data-icon="code"></i>Commandes de dépannage</summary>
             <div class="field"><label for="raw-name">Paramètre ou action</label><input id="raw-name" placeholder="wifi_mac" autocorrect="off" spellcheck="false" data-lock></div>
-            <div class="field"><label for="raw-value">Valeur à écrire</label><input id="raw-value" type="password" autocomplete="off" data-lock></div>
+            <div class="field"><label for="raw-value">Valeur à écrire</label>
+              <div class="input-group">
+                <input id="raw-value" type="password" autocomplete="off" spellcheck="false" data-lock>
+                <button id="raw-reveal" type="button" class="plain reveal" aria-controls="raw-value" aria-label="Afficher la valeur à écrire" aria-pressed="false" data-lock><i data-icon="eye"></i></button>
+              </div>
+            </div>
             <div class="tool-row">
               <button id="raw-get" data-connected>Lire</button>
               <button id="raw-set" data-connected>Écrire</button>

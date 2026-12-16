@@ -11,8 +11,22 @@ case "${1:-}" in
   *) echo "Usage: ./build.sh [--universal]" >&2; exit 2 ;;
 esac
 source scripts/env.sh
+mkdir -p .build
 STAGE="$(mktemp -d "$PWD/.build/package.XXXXXX")"
-APP="$STAGE/TP85 Tool.app"
+TARGET='TP85 Tool.app'
+installed=false
+cleanup_package() {
+  if [[ "$installed" == false && -e "$STAGE/Previous" ]]; then
+    if [[ -e "$TARGET" || -L "$TARGET" ]] || ! mv "$STAGE/Previous" "$TARGET"; then
+      printf 'Ancienne application préservée dans %s/Previous\n' "$STAGE" >&2
+      return 1
+    fi
+  fi
+  rm -rf -- "$STAGE"
+}
+trap cleanup_package EXIT
+trap 'exit 1' HUP INT TERM
+APP="$STAGE/$TARGET"
 C="$APP/Contents"
 mkdir -p "$C"/{Resources,Frameworks,MacOS}
 cp Sources/Info.plist "$C/Info.plist"
@@ -46,9 +60,16 @@ plutil -lint "$C/Info.plist"
 codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --deep --strict --verbose "$APP"
 printf '%s\n' '{"action":"detect_usb"}' | "$C/MacOS/TP85Tool" --request > /dev/null
-if [[ -e 'TP85 Tool.app' ]]; then mv 'TP85 Tool.app' "$STAGE/Previous"; fi
-if ! mv "$APP" 'TP85 Tool.app'; then
-  if [[ -d "$STAGE/Previous" ]]; then mv "$STAGE/Previous" 'TP85 Tool.app'; fi
-  exit 1
+if [[ -e "$TARGET" || -L "$TARGET" ]]; then
+  # Only discard a previous, intact TP85 build. Leave unrelated files alone.
+  if [[ -L "$TARGET" || ! -d "$TARGET" ||
+        "$(plutil -extract CFBundleIdentifier raw "$TARGET/Contents/Info.plist")" != local.tp85tool ]] ||
+        ! codesign --verify --deep --strict "$TARGET"; then
+    printf 'Application existante modifiée ou inconnue, remplacement annulé.\n' >&2
+    exit 1
+  fi
+  mv "$TARGET" "$STAGE/Previous"
 fi
+mv "$APP" "$TARGET"
+installed=true
 printf 'TP85 Tool prêt pour %s, macOS %s ou version ultérieure.\n' "${archs[*]}" "$MIN_OS"

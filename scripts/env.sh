@@ -14,5 +14,5 @@ if [[ -z "$MIN_OS" || "${MIN_OS%%.*}" -lt 13 ]]; then MIN_OS=13.0; fi
 mkdir -p .build
 SWIFT=(xcrun swiftc -swift-version 5 -module-cache-path .build/modules -debug-prefix-map "$PWD=.")
 SWIFTC=("${SWIFT[@]}" -target "$(uname -m)-apple-macos$MIN_OS")
-CORE=(Sources/Protocol.swift Sources/USB.swift Sources/Network.swift Sources/WiFi.swift Sources/Save.swift Sources/Service.swift)
+CORE=(Sources/Protocol.swift Sources/USB.swift Sources/Network.swift Sources/WiFi.swift Sources/Save.swift Sources/Service.swift Sources/ComputerWiFi.swift)
 BRIDGE=(-import-objc-header Sources/Bridging.h -Xcc "-I$USB_ROOT/include")

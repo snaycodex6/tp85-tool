@@ -53,7 +53,10 @@ internal sealed class MainWindow : Form
     private readonly SemaphoreSlim queue = new(1, 1);
     private readonly Service service;
     private readonly bool check;
-    private bool writing;
+    private readonly WindowState state = new();
+    private bool writing, sharing;
+    private bool Unavailable => state.Failed || IsDisposed || Disposing;
+    private LocalDocument? currentDocument;
     public int ExitCode { get; private set; }
 
     public MainWindow(Service service, bool check)
@@ -65,24 +68,36 @@ internal sealed class MainWindow : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(990, 670);
-        MinimumSize = SizeFromClientSize(new Size(790, 555));
+        Load += (_, _) =>
+        {
+            // The handle now has its monitor DPI and WinForms has completed initial scaling.
+            var layout = TP85.WindowState.Fit(Screen.FromControl(this).WorkingArea,
+                SizeFromClientSize(LogicalToDeviceUnits(new Size(990, 670))),
+                SizeFromClientSize(LogicalToDeviceUnits(new Size(790, 555))));
+            MinimumSize = layout.Minimum;
+            Bounds = layout.Bounds;
+        };
         Controls.Add(view);
         Shown += Start;
         FormClosing += (_, e) =>
         {
-            if (writing && MessageBox.Show(this, "Les réglages sont encore en cours de vérification. Quitter quand même ?",
-                "Enregistrement en cours", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
-                != DialogResult.Yes) e.Cancel = true;
+            e.Cancel = !state.AllowClose(writing || sharing, () =>
+                MessageBox.Show(this, "Les réglages sont encore en cours de vérification. Quitter quand même ?",
+                    "Enregistrement en cours", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
+                    == DialogResult.Yes);
+            if (!e.Cancel) currentDocument = null;
         };
     }
 
     private void Fail(string message)
     {
+        if (Unavailable) return;
+        currentDocument = null;
+        sharing = writing = false;
         ExitCode = 2;
-        if (check) Console.Error.WriteLine(message);
-        else MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-        Close();
+        if (state.Fail(message, check ? Console.Error : null,
+            reason => MessageBox.Show(this, reason, Text, MessageBoxButtons.OK, MessageBoxIcon.Error)))
+            Close();
     }
 
     private async void Start(object? sender, EventArgs e)
@@ -107,7 +122,19 @@ internal sealed class MainWindow : Form
             web.Settings.IsStatusBarEnabled = false;
             web.Settings.IsZoomControlEnabled = false;
             web.NewWindowRequested += (_, args) => args.Handled = true;
-            web.NavigationStarting += (_, args) => args.Cancel = args.Uri != Page;
+            web.NavigationStarting += (_, args) =>
+            {
+                args.Cancel = Unavailable || args.Uri != Page;
+                if (!args.Cancel)
+                    currentDocument = new LocalDocument(args.NavigationId, check, () => new ComputerWifi(
+                        WindowsWifi.Current, WindowsWifi.ReadKey, Usb.Devices, device => new UsbTransport(device), Timing.SystemClock));
+            };
+            web.ContentLoading += (_, args) =>
+            {
+                // Invalidate the previous page at navigation start, then admit messages
+                // only once the new local document replaces it, before DOM scripts run.
+                if (!args.IsErrorPage) currentDocument?.ContentLoading(args.NavigationId);
+            };
             web.FrameNavigationStarting += (_, args) => args.Cancel = true;
             web.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
             web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
@@ -116,6 +143,7 @@ internal sealed class MainWindow : Form
             web.WebMessageReceived += Message;
             web.NavigationCompleted += async (_, args) =>
             {
+                if (currentDocument?.NavigationId != args.NavigationId) return;
                 if (!args.IsSuccess)
                 {
                     Fail($"Impossible d’ouvrir l’interface de TP85 Tool ({args.WebErrorStatus}).");
@@ -128,7 +156,6 @@ internal sealed class MainWindow : Form
                 if (args.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited
                     or CoreWebView2ProcessFailedKind.RenderProcessExited)
                 {
-                    writing = false;
                     Fail("L’interface a été interrompue. Relisez les réglages de l’imprimante avant tout nouvel envoi.");
                 }
             };
@@ -162,19 +189,48 @@ internal sealed class MainWindow : Form
                 $"Content-Type: {mime}; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n");
     }
 
+    private bool ConfirmWifi(ActiveWifi network, UsbDevice device)
+    {
+        string warning = network.Auth == "OPEN"
+            ? "Ce réseau est ouvert. Les échanges Wi-Fi ne sont pas chiffrés."
+            : "Si Windows l’autorise, TP85 Tool lira le mot de passe de ce réseau et le transmettra à cette imprimante par USB.";
+        return MessageBox.Show(this,
+            $"Réseau Wi-Fi « {network.Ssid} » ({network.Auth})\nImprimante USB {device.Id}\n\n" +
+            warning + "\nLes réglages Wi-Fi seront remplacés. L’adresse IP sera automatique (DHCP). " +
+            "Le réseau doit être disponible en 2,4 GHz.\n\nContinuer ?",
+            "Partager le Wi-Fi avec cette imprimante ?", MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
+
     private async void Message(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (args.Source != Page || view.CoreWebView2.Source != Page) return;
+        try
+        {
+            if (Unavailable || currentDocument is not { Loaded: true } document ||
+                args.Source != Page || view.CoreWebView2?.Source != Page) return;
+            await DispatchMessage(document, args.WebMessageAsJson);
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // WebView2 can be disposed or disconnected while delivering a reply.
+        }
+    }
+
+    private async Task DispatchMessage(LocalDocument document, string json)
+    {
+        bool Current() => document == currentDocument && !Unavailable;
+        if (!Current()) return;
+        long started = Environment.TickCount64;
         int id = 0;
         Reply reply;
         try
         {
-            string json = args.WebMessageAsJson;
             if (json.Length > 65536) return;
             using var envelope = JsonDocument.Parse(json);
             var root = envelope.RootElement;
             if (!root.TryGetProperty("id", out var number) || !number.TryGetInt32(out id) || id < 1 ||
                 !root.TryGetProperty("body", out var body) || body.ValueKind != JsonValueKind.Object) return;
+            if (state.SharePending) throw new Issue("Partage du Wi-Fi en cours.", "busy");
             switch (body.Text("action"))
             {
                 case "copy":
@@ -185,19 +241,37 @@ internal sealed class MainWindow : Form
                     writing = body.Flag("active");
                     reply = new(true, new { });
                     break;
+                case "computer_wifi_preview": case "computer_wifi_apply":
+                    bool Ready() => TP85.WindowState.StillLocal(Current, () => view.CoreWebView2?.Source == Page)
+                                    && Form.ActiveForm == this;
+                    if (document.Wifi is not {} wifi || !Ready()) throw new Issue("Fenêtre inactive.", "cancelled");
+                    if (writing) throw new Issue("Enregistrement en cours.", "busy");
+                    var result = await state.ShareAsync(queue, Current, () =>
+                        Task.Run(() => wifi.Run(body, started,
+                            () => (bool)Invoke(Ready),
+                            (network, usb) => (bool)Invoke(() => Ready() && Environment.TickCount64 - started < 45000 && ConfirmWifi(network, usb)),
+                            active => Invoke(() => sharing = active && Current()))));
+                    if (result == null) return;
+                    reply = result;
+                    break;
                 default:
                     await queue.WaitAsync();
-                    try { reply = await Task.Run(() => service.Run(body)); }
+                    try
+                    {
+                        if (!Current()) return;
+                        reply = await Task.Run(() => service.Run(body));
+                    }
                     finally { queue.Release(); }
                     break;
             }
         }
+        catch (Issue error) { reply = Reply.Failure(error); }
         catch (Exception)
         {
             reply = Reply.Failure(new Issue("Requête indisponible. Réessayez."));
         }
-        if (id > 0 && !IsDisposed && view.CoreWebView2?.Source == Page)
-            view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, reply }));
+        if (id > 0 && Current() && view.CoreWebView2 is { } web && TP85.WindowState.StillLocal(Current, () => web.Source == Page))
+            web.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, reply }));
     }
 
     // Manual smoke test for the published .exe. No printer is opened.
@@ -211,6 +285,7 @@ internal sealed class MainWindow : Form
                   Boolean(document.querySelector('.product img')?.naturalWidth &&
                       document.querySelector('nav svg') && getComputedStyle(document.body).display === 'grid' &&
                       document.getElementById('link-text')?.textContent.includes('attente') &&
+                      document.getElementById('computer-wifi')?.hidden === true &&
                       document.getElementById('save').disabled && !document.getElementById('device-hint').hidden)
                   """);
                 if (ready == "true")

@@ -4,12 +4,15 @@ namespace TP85;
 
 internal sealed partial class Printer
 {
-    private string Setting(string name, int timeout = 700)
+    private string Setting(string name, int timeout = 700, bool readback = false)
     {
         string reply = Get(name, timeout);
         if (name.EndsWith("_name", StringComparison.Ordinal)) return reply;
         string text = reply.Trim();
-        return text.ToUpperInvariant() is "-" or "OK" or "ERROR" or "FAIL" or "NG" or "?" ? "" : text;
+        if (text is "-" or "?") return "";
+        // A failed readback is not a write-only channel.
+        if (!readback && text.ToUpperInvariant() is "OK" or "ERROR" or "FAIL" or "NG") return "";
+        return text;
     }
 
     public object Snapshot(UsbDevice? usb, bool extended, JsonElement? expected)
@@ -57,7 +60,7 @@ internal sealed partial class Printer
         string ip = Value(prefix + "ip");
         Dictionary<string, object> result = new()
         {
-            ["raw"] = raw, ["via"] = transport.Description, ["alive"] = true, ["interface"] = active,
+            ["raw"] = raw, ["via"] = transport.Description, ["alive"] = true, ["escpos_responsive"] = responsive, ["interface"] = active,
             ["model"] = usb?.Name ?? Value("model"), ["readOK"] = readOK,
             ["serial"] = raw["serial_no"] != "" ? raw["serial_no"] : usb?.Serial ?? "",
             ["wifi_module"] = module, ["auth"] = Settings.Auth(Value("wifi_sta_auth")),
@@ -106,25 +109,27 @@ internal sealed partial class Printer
             string response = Response();
             if (response != "" && !Ok(response))
                 throw new Issue("L’imprimante a refusé le changement d’interface.", "refused");
-            Send("do", "reset_printer");
+            string reset = Action("reset_printer", 1400);
+            if (reset != "" && !Ok(reset)) throw new Issue("L’imprimante a refusé le redémarrage.", "refused");
         }
         catch (Issue e) when (e.Code is "absent" or "disconnected") { /* May already be restarting. */ }
         return new { pending = true, @interface = target };
     }
 
-    public object Apply(List<(string Name, string Value)> plan)
+    public object Apply(List<(string Name, string Value)> plan, Action? beforeWrite = null)
     {
         string active = Interface();
         if (active == "eth")
             throw new Issue("L’interface Ethernet est encore active. Activez le Wi-Fi par USB.", "ethernet");
         if (!ReadWifi() || active == "")
         {
-            string mac = Get("wifi_mac"), mode = Get("wifi_mode");
+            string mac = Setting("wifi_mac", 1000), mode = Setting("wifi_mode", 1000);
             if (!Settings.MacAddress(mac) || mode is not ("1" or "2"))
                 throw new Issue("Le module Wi-Fi ne répond pas. Aucun réglage envoyé.", "module");
         }
         Dictionary<string, string> expected = [];
         if (active == "wifi") expected["switch_wifi_eth"] = "wifi";
+        beforeWrite?.Invoke();
         foreach (var (name, value) in plan)
         {
             bool secret = name.Contains("password", StringComparison.Ordinal);
@@ -137,7 +142,7 @@ internal sealed partial class Printer
             // An unacknowledged secret must never be read back or sent a second time.
             if (secret)
                 throw new Issue("Le module n’a pas confirmé le mot de passe. Enregistrement interrompu.", "unconfirmed");
-            string actual = Get(name);
+            string actual = Setting(name, 1000, readback: true);
             if (!Settings.Matches(name, value, actual) && !(name == "wifi_ap_channel" && actual == ""))
                 throw new Issue($"Le paramètre {name} n’a pas été confirmé. Enregistrement interrompu.", "unconfirmed");
         }

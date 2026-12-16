@@ -22,28 +22,30 @@ extension Printer {
             guard reply.isEmpty || Self.isOK(reply) else { throw Issue("L’imprimante a refusé le changement d’interface.", "refused") }
             // The TP85H switch is separate from wifi_update_params. This is a soft
             // restart, never a reset of saved settings.
-            try send("do", "reset_printer")
+            let reset = try action("reset_printer", timeout: 1.4)
+            guard reset.isEmpty || Self.isOK(reset) else { throw Issue("L’imprimante a refusé le redémarrage.", "refused") }
         } catch let error as Issue where ["absent", "disconnected"].contains(error.code) {
             // Some versions restart as soon as the switch has been written.
         }
         return ["pending": true, "interface": target]
     }
 
-    func apply(_ plan: WiFiPlan) throws -> Object {
+    func apply(_ plan: WiFiPlan, beforeWrite: () throws -> Void = {}) throws -> Object {
         let interface = try interfaceMode()
         guard interface != "eth" else {
             throw Issue("L’interface Ethernet est encore active. Activez le Wi-Fi par USB.", "ethernet")
         }
         let loaded = try readWiFi()
         if !loaded || interface.isEmpty {
-            let mac = try get("wifi_mac")
-            let mode = try get("wifi_mode")
+            let mac = try setting("wifi_mac", timeout: 1)
+            let mode = try setting("wifi_mode", timeout: 1)
             guard validMAC(mac), ["1", "2"].contains(mode) else {
                 throw Issue("Le module Wi-Fi ne répond pas. Aucun réglage envoyé.", "module")
             }
         }
         var expected = plan.expected
         if interface == "wifi" { expected["switch_wifi_eth"] = "wifi" }
+        try beforeWrite()
         for (name, value) in plan.values {
             try send("setval", name, value)
             let response = try self.response(timeout: name == "wifi_ap_channel" ? 0.6 : 1.8)
@@ -56,7 +58,7 @@ extension Printer {
             if name.contains("password") {
                 throw Issue("Le module n’a pas confirmé le mot de passe. Enregistrement interrompu.", "unconfirmed")
             }
-            let actual = try get(name)
+            let actual = try setting(name, timeout: 1, readback: true)
             if WiFiPlan.matches(name, value, actual) { continue }
             if name == "wifi_ap_channel" && actual.isEmpty {
                 // Older AP firmware is write-only for this field. Surface this to the user.

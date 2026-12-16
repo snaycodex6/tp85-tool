@@ -14,6 +14,8 @@
   <key>CFBundleLocalizations</key><array><string>fr</string></array>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocationUsageDescription</key><string>macOS demande cette autorisation pour identifier le réseau Wi-Fi actif à votre demande. TP85 Tool ne relève pas votre position.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>macOS demande cette autorisation pour identifier le réseau Wi-Fi actif à votre demande. TP85 Tool ne relève pas votre position.</string>
   <key>NSLocalNetworkUsageDescription</key><string>TP85 Tool recherche votre imprimante et vérifie sa connexion sur le réseau local.</string>
   <key>NSBonjourServices</key><array><string>_pdl-datastream._tcp</string></array>
   <key>NSPrincipalClass</key><string>NSApplication</string>

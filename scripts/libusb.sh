@@ -22,6 +22,8 @@ if [[ -f "$dest/stamp" && "$(cat "$dest/stamp")" == "$stamp" && "$dest/stamp" -n
   exit 0
 fi
 stage="$(mktemp -d "$PWD/.build/usb.XXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
 tar -xjf "$source" -C "$stage"
 src="$stage/libusb-$version"
 # The Darwin backend uses the same 64-bit configuration on Intel and Apple Silicon.
@@ -37,10 +39,14 @@ src="$stage/libusb-$version"
 )
 library="$src/libusb/.libs/$name"
 for cpu in arm64 x86_64; do xcrun lipo "$library" -verify_arch "$cpu"; done
+# Invalidate the cache before publishing any component. Only the final
+# rename marks the complete, signed library as reusable.
+if [[ -e "$dest/stamp" ]]; then mv "$dest/stamp" "$stage/old-stamp"; fi
 cp "$library" "$dest/lib/$name"
 install_name_tool -id "@rpath/$name" "$dest/lib/$name"
 codesign --force --sign - --timestamp=none "$dest/lib/$name"
 cp "$src/libusb/libusb.h" "$dest/include/libusb-1.0/"
 cp "$src/COPYING" "$dest/"
 cp "$source" "$dest/libusb-source.tar.bz2"
-printf '%s\n' "$stamp" > "$dest/stamp"
+printf '%s\n' "$stamp" > "$stage/stamp"
+mv "$stage/stamp" "$dest/stamp"

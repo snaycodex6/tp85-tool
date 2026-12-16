@@ -69,24 +69,23 @@ struct WiFiPlan {
             else { throw Issue("Choisissez un canal de 1 à 11.") }
             settings += [("wifi_ap_ip", ip), ("wifi_ap_channel", String(channel)), ("wifi_ap_auth", auth)]
         } else {
-            let ip = body.text("static_ip").trimmingCharacters(in: .whitespaces)
+            let ip = body.text("static_ip").trimmingCharacters(in: .whitespacesAndNewlines)
             settings.append(("wifi_dhcp", ip.isEmpty ? "enable" : "disable"))
             if !ip.isEmpty {
                 guard validIPv4(ip) else { throw Issue("Adresse IP fixe invalide.") }
                 settings.append(("wifi_sta_ip", ip))
-                let gateway = body.text("gateway"), mask = body.text("netmask")
-                if !mask.isEmpty || !gateway.isEmpty {
-                    var subnet = in_addr()
-                    guard validIPv4(gateway), !mask.contains("\0"), inet_pton(AF_INET, mask, &subnet) == 1
-                    else { throw Issue("Renseignez une passerelle et un masque IPv4 valides.") }
-                    let hosts = ~UInt32(bigEndian: subnet.s_addr)
-                    guard hosts >= 3, hosts < UInt32.max, hosts & (hosts &+ 1) == 0 else { throw Issue("Masque de sous-réseau invalide.") }
-                    let local = UInt32(bigEndian: inet_addr(ip)), router = UInt32(bigEndian: inet_addr(gateway))
-                    guard local != router, local & ~hosts == router & ~hosts,
-                          [local, router].allSatisfy({ $0 & hosts != 0 && $0 & hosts != hosts })
-                    else { throw Issue("L’adresse fixe et la passerelle doivent être distinctes et dans le même sous-réseau.") }
-                    settings += [("wifi_gatew", gateway), ("wifi_netmask", mask)]
-                }
+                let gateway = body.text("gateway").trimmingCharacters(in: .whitespacesAndNewlines)
+                let mask = body.text("netmask").trimmingCharacters(in: .whitespacesAndNewlines)
+                var subnet = in_addr()
+                guard validIPv4(gateway), !mask.contains("\0"), inet_pton(AF_INET, mask, &subnet) == 1
+                else { throw Issue("Renseignez une passerelle et un masque IPv4 valides.") }
+                let hosts = ~UInt32(bigEndian: subnet.s_addr)
+                guard hosts >= 3, hosts < UInt32.max, hosts & (hosts &+ 1) == 0 else { throw Issue("Masque de sous-réseau invalide.") }
+                let local = UInt32(bigEndian: inet_addr(ip)), router = UInt32(bigEndian: inet_addr(gateway))
+                guard local != router, local & ~hosts == router & ~hosts,
+                      [local, router].allSatisfy({ $0 & hosts != 0 && $0 & hosts != hosts })
+                else { throw Issue("L’adresse fixe et la passerelle doivent être distinctes et dans le même sous-réseau.") }
+                settings += [("wifi_gatew", gateway), ("wifi_netmask", mask)]
             }
             let encryption = auth == "OPEN" ? "NONE" : auth == "SHARED" ? "WEP" : body.text("encry", "AES").uppercased()
             guard ["NONE", "WEP", "AES", "TKIP"].contains(encryption),
@@ -112,7 +111,7 @@ struct WiFiPlan {
 
 extension Printer {
     func interfaceMode() throws -> String {
-        let value = try get("switch_wifi_eth", timeout: 0.75).lowercased()
+        let value = try setting("switch_wifi_eth", timeout: 0.75).lowercased()
         return ["eth", "wifi"].contains(value) ? value : ""
     }
 
@@ -123,12 +122,14 @@ extension Printer {
         return true
     }
 
-    private func setting(_ name: String, timeout: Double = 0.7) throws -> String {
+    func setting(_ name: String, timeout: Double = 0.7, readback: Bool = false) throws -> String {
         let reply = try get(name, timeout: timeout)
         // Do not trim real SSIDs, which may contain leading and trailing spaces.
         if name.hasSuffix("_name") { return reply }
         let value = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        if ["-", "OK", "ERROR", "FAIL", "NG", "?"].contains(value.uppercased()) { return "" }
+        if ["-", "?"].contains(value) { return "" }
+        // A failed readback is not a write-only channel.
+        if !readback && ["OK", "ERROR", "FAIL", "NG"].contains(value.uppercased()) { return "" }
         return value
     }
 
@@ -174,7 +175,7 @@ extension Printer {
         let ip = raw[mode == "client" ? "wifi_sta_ip" : "wifi_ap_ip"] ?? ""
         let name = raw[mode == "client" ? "wifi_sta_name" : "wifi_ap_name"] ?? ""
         let deviceSerial = raw["serial_no"] ?? ""
-        return ["raw": raw, "via": transport.description, "alive": true, "interface": active,
+        return ["raw": raw, "via": transport.description, "alive": true, "escpos_responsive": responsive, "interface": active,
                 "model": usb?.model ?? raw["model"] ?? "", "readOK": readOK,
                 "serial": deviceSerial.isEmpty ? (usb?.serial ?? "") : deviceSerial,
                 "wifi_module": module, "auth": normalizedAuth(raw["wifi_sta_auth"] ?? ""),

@@ -6,6 +6,23 @@ struct USBDevice {
     let vendor, product, address: Int
     let model, serial, location, session: String
 
+    // A USB address is unique only within a bus. Darwin puts the bus in the
+    // high byte of locationID, which IOKit may expose as a signed number.
+    func matches(bus: UInt8, address: UInt8, sessionID: UInt, serialIndex: UInt8) -> Bool {
+        guard let locationID = Int64(location),
+              UInt32(truncatingIfNeeded: locationID) >> 24 == bus, self.address == address,
+              serial.isEmpty || serialIndex != 0 else { return false }
+        return sessionID == 0 || UInt(session) == sessionID
+    }
+
+    // A replug may reuse the same bus and address. The registry entry identifies
+    // this attachment until reboot. An empty token disables credential sharing.
+    static func sessionToken(_ sessionID: UInt64?, registryID: () -> UInt64?) -> String {
+        if let sessionID, sessionID != 0 { return String(sessionID) }
+        guard let entry = registryID(), entry != 0 else { return "" }
+        return "registry:\(entry)"
+    }
+
     var pair: String { String(format: "%04x:%04x", vendor, product) }
     var id: String { "\(pair)@\(location)#\(serial)" }
     var json: Object {
@@ -35,7 +52,11 @@ struct USBDevice {
             guard (vendor == 0x20d1 && product == 0x7009) || normalized.contains("TP85") || normalized.contains("TP90")
             else { continue }
             let serial = property("USB Serial Number") as? String ?? property("kUSBSerialNumberString") as? String ?? ""
-            let session = (property("sessionID") as? NSNumber)?.stringValue ?? String(address)
+            let session = sessionToken((property("sessionID") as? NSNumber)?.uint64Value) {
+                var entryID: UInt64 = 0
+                guard IORegistryEntryGetRegistryEntryID(item, &entryID) == KERN_SUCCESS else { return nil }
+                return entryID
+            }
             result.append(USBDevice(vendor: vendor, product: product, address: address,
                 model: name.isEmpty ? "TP85 / TP90" : name, serial: serial,
                 location: location.stringValue, session: session))
@@ -64,7 +85,7 @@ final class USBTransport: Transport {
     private let device: USBDevice
     var description: String { "USB · \(device.model)" }
 
-    private func check(_ code: Int32) throws {
+    private static func check(_ code: Int32) throws {
         guard code < 0 else { return }
         switch code {
         case LIBUSB_ERROR_ACCESS.rawValue: throw Issue("Accès USB refusé. Autorisez l’accessoire sur ce Mac, puis rebranchez-le.", "access")
@@ -77,49 +98,63 @@ final class USBTransport: Transport {
 
     init(_ device: USBDevice) throws {
         self.device = device
-        try check(libusb_init_context(&context, nil, 0))
+        try Self.check(libusb_init_context(&context, nil, 0))
         var list: UnsafeMutablePointer<OpaquePointer?>?
         let count = libusb_get_device_list(context, &list)
-        try check(Int32(count))
+        try Self.check(Int32(count))
         defer { if let list { libusb_free_device_list(list, 1) } }
+        var failure: Error?
         for i in 0..<count {
-            guard let candidate = list?[i], Int(libusb_get_device_address(candidate)) == device.address else { continue }
-            var descriptor = libusb_device_descriptor()
-            guard libusb_get_device_descriptor(candidate, &descriptor) == 0,
-                  Int(descriptor.idVendor) == device.vendor, Int(descriptor.idProduct) == device.product else { continue }
-            var config: UnsafeMutablePointer<libusb_config_descriptor>?
-            try check(libusb_get_active_config_descriptor(candidate, &config))
-            guard let config else { continue }
-            defer { libusb_free_config_descriptor(config) }
-            let interfaces = UnsafeBufferPointer(start: config.pointee.interface, count: Int(config.pointee.bNumInterfaces))
-            for interface in interfaces {
-                let alternatives = UnsafeBufferPointer(start: interface.altsetting, count: Int(interface.num_altsetting))
-                for alt in alternatives where alt.bInterfaceClass == LIBUSB_CLASS_PRINTER.rawValue && alt.bAlternateSetting == 0 {
-                    let endpoints = UnsafeBufferPointer(start: alt.endpoint, count: Int(alt.bNumEndpoints))
-                    let bulk = endpoints.filter { ($0.bmAttributes & 3) == LIBUSB_TRANSFER_TYPE_BULK.rawValue }
-                    guard let epIn = bulk.first(where: { $0.bEndpointAddress & 0x80 != 0 }),
-                          let epOut = bulk.first(where: { $0.bEndpointAddress & 0x80 == 0 }) else { continue }
-                    try check(libusb_open(candidate, &handle))
-                    if !device.serial.isEmpty && descriptor.iSerialNumber != 0 {
-                        var buffer = [UInt8](repeating: 0, count: 256)
-                        let n = libusb_get_string_descriptor_ascii(handle, descriptor.iSerialNumber, &buffer, 256)
-                        try check(n)
-                        if String(decoding: buffer.prefix(Int(n)), as: UTF8.self) != device.serial {
-                            libusb_close(handle)
-                            handle = nil
-                            break
-                        }
-                    }
-                    let number = Int32(alt.bInterfaceNumber)
-                    try check(libusb_claim_interface(handle, number))
-                    claimed = number
-                    input = epIn.bEndpointAddress
-                    output = epOut.bEndpointAddress
-                    return
-                }
+            guard let candidate = list?[i] else { continue }
+            do {
+                if try claim(candidate) { return }
+            } catch {
+                failure = error
             }
         }
+        if let failure { throw failure }
         throw Issue("Aucune interface d’impression USB bidirectionnelle disponible. Rebranchez l’imprimante.", "absent")
+    }
+
+    private func claim(_ candidate: OpaquePointer) throws -> Bool {
+        var descriptor = libusb_device_descriptor()
+        guard libusb_get_device_descriptor(candidate, &descriptor) == 0,
+              Int(descriptor.idVendor) == device.vendor, Int(descriptor.idProduct) == device.product,
+              device.matches(bus: libusb_get_bus_number(candidate), address: libusb_get_device_address(candidate),
+                             sessionID: tp85_session_id(candidate), serialIndex: descriptor.iSerialNumber)
+        else { return false }
+        var config: UnsafeMutablePointer<libusb_config_descriptor>?
+        try Self.check(libusb_get_active_config_descriptor(candidate, &config))
+        guard let config else { return false }
+        defer { libusb_free_config_descriptor(config) }
+        var opened: OpaquePointer?
+        try Self.check(libusb_open(candidate, &opened))
+        guard let opened else { return false }
+        defer { if handle == nil { libusb_close(opened) } }
+        if !device.serial.isEmpty {
+            var buffer = [UInt8](repeating: 0, count: 256)
+            let n = libusb_get_string_descriptor_ascii(opened, descriptor.iSerialNumber, &buffer, 256)
+            try Self.check(n)
+            guard String(decoding: buffer.prefix(Int(n)), as: UTF8.self) == device.serial else { return false }
+        }
+        let interfaces = UnsafeBufferPointer(start: config.pointee.interface, count: Int(config.pointee.bNumInterfaces))
+        for interface in interfaces {
+            let alternatives = UnsafeBufferPointer(start: interface.altsetting, count: Int(interface.num_altsetting))
+            for alt in alternatives where alt.bInterfaceClass == LIBUSB_CLASS_PRINTER.rawValue && alt.bAlternateSetting == 0 {
+                let endpoints = UnsafeBufferPointer(start: alt.endpoint, count: Int(alt.bNumEndpoints))
+                let bulk = endpoints.filter { ($0.bmAttributes & 3) == LIBUSB_TRANSFER_TYPE_BULK.rawValue }
+                guard let epIn = bulk.first(where: { $0.bEndpointAddress & 0x80 != 0 }),
+                      let epOut = bulk.first(where: { $0.bEndpointAddress & 0x80 == 0 }) else { continue }
+                let number = Int32(alt.bInterfaceNumber)
+                try Self.check(libusb_claim_interface(opened, number))
+                handle = opened
+                claimed = number
+                input = epIn.bEndpointAddress
+                output = epOut.bEndpointAddress
+                return true
+            }
+        }
+        return false
     }
 
     deinit {
@@ -130,19 +165,58 @@ final class USBTransport: Transport {
         if let context { libusb_exit(context) }
     }
 
+    typealias Bulk = (UnsafeMutablePointer<UInt8>, Int32, inout Int32, UInt32) -> Int32
+
     func write(_ bytes: [UInt8]) throws {
+        try Self.send(bytes) { libusb_bulk_transfer(handle, output, $0, $1, &$2, $3) }
+    }
+
+    static func send(_ bytes: [UInt8], clock: Timing = Timing(), bulk: Bulk) throws {
+        guard !bytes.isEmpty else { return }
+        let end = clock.now() + 3
         var buffer = bytes
-        var sent: Int32 = 0
-        let n = Int32(buffer.count)
-        try check(libusb_bulk_transfer(handle, output, &buffer, n, &sent, 3000))
-        guard sent == n else { throw Issue("Envoi USB incomplet. Vérifiez l’état avant de réessayer.", "usb") }
+        try buffer.withUnsafeMutableBufferPointer { data in
+            defer { _ = memset_s(data.baseAddress, data.count, 0, data.count) }
+            var offset = 0
+            while offset < data.count {
+                let remaining = ceil((end - clock.now()) * 1000)
+                guard remaining > 0 else { throw Issue("Délai d’envoi USB dépassé.", "timeout") }
+                let size = Int32(clamping: data.count - offset)
+                var sent: Int32 = 0
+                let result = bulk(data.baseAddress!.advanced(by: offset), size, &sent, UInt32(remaining))
+                // A timeout can still report a partial or complete transfer.
+                if result != LIBUSB_ERROR_TIMEOUT.rawValue || sent <= 0 || sent > size {
+                    try check(result)
+                }
+                guard sent > 0, sent <= size else {
+                    throw Issue("Envoi USB incomplet. Vérifiez l’état avant de réessayer.", "usb")
+                }
+                offset += Int(sent)
+            }
+        }
     }
 
     func read(milliseconds: Int) throws -> [UInt8] {
+        try Self.receive(milliseconds: milliseconds) { libusb_bulk_transfer(handle, input, $0, $1, &$2, $3) }
+    }
+
+    static func receive(milliseconds: Int, clock: Timing = Timing(), bulk: Bulk) throws -> [UInt8] {
         var buffer = [UInt8](repeating: 0, count: 4096)
-        var received: Int32 = 0
-        let result = libusb_bulk_transfer(handle, input, &buffer, 4096, &received, UInt32(max(1, milliseconds)))
-        if result != LIBUSB_ERROR_TIMEOUT.rawValue { try check(result) }
-        return Array(buffer.prefix(Int(received)))
+        var timeout = max(1, UInt32(clamping: milliseconds))
+        let end = clock.now() + Double(timeout) / 1000
+        while true {
+            var received: Int32 = 0
+            let result = bulk(&buffer, 4096, &received, timeout)
+            if result != LIBUSB_ERROR_TIMEOUT.rawValue && result != LIBUSB_ERROR_INTERRUPTED.rawValue {
+                try check(result)
+            }
+            guard received >= 0, received <= buffer.count else { throw Issue("Réponse USB invalide.", "usb") }
+            guard result == LIBUSB_ERROR_INTERRUPTED.rawValue, received == 0 else {
+                return Array(buffer.prefix(Int(received)))
+            }
+            let remaining = ceil((end - clock.now()) * 1000)
+            guard remaining > 0 else { return [] }
+            timeout = min(timeout, UInt32(clamping: Int(remaining)))
+        }
     }
 }

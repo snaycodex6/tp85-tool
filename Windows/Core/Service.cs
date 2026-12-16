@@ -111,12 +111,20 @@ internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDe
                 var ticket = $"TP85 Tool - Test depuis Windows\n{DateTime.Now:dd/MM/yyyy HH:mm:ss}\n\n\n\n\n";
                 transport.Write([0x1b, 64, 0x1b, 97, 1, .. Encoding.ASCII.GetBytes(ticket), 0x1d, 86, 66, 0]);
                 return new { message = "Ticket de test envoyé." };
-            case "config_page":
-                printer.Send("do", "configguration_page"); // Firmware spelling.
-                return new { message = "Page de configuration demandée." };
-            case "wifi_default":
-                printer.Send("do", "wifi_default");
-                return new { message = "Demande de réinitialisation Wi-Fi envoyée." };
+            case "config_page": case "wifi_default":
+                bool reset = action == "wifi_default";
+                string label = reset ? "Réinitialisation Wi-Fi" : "Page de configuration";
+                // Firmware spelling. Only a disconnect after a complete write can indicate a restart.
+                printer.Send("do", reset ? "wifi_default" : "configguration_page");
+                string answer;
+                try { answer = printer.Response(3000); }
+                catch (Issue e) when (reset && e.Code is "absent" or "disconnected")
+                {
+                    return new { acknowledged = false, message = "Réinitialisation Wi-Fi demandée sans confirmation. Connexion interrompue, redémarrage possible." };
+                }
+                if (answer != "" && !Printer.Ok(answer)) throw new Issue($"{label} refusée par l’imprimante.", "refused");
+                return new { acknowledged = answer != "",
+                    message = answer == "" ? $"{label} demandée sans confirmation." : $"{label} demandée. Commande acceptée." };
             case "raw_get": return new { result = printer.Get(name) };
             case "raw_set":
                 printer.Send("setval", name, body.Text("value"));

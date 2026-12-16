@@ -19,6 +19,7 @@ internal sealed class Simulation : ITransport
     private bool powered = true, multiple;
     private int lost, generation = 120;
     private string scan = "1\tCafe\tWPA2-PSK\tAES\t-41\r\n2\tCafe\tWPA2PSK\tAES\r3\tLibre\tOPEN\t-77\n4\t\tWEP\r\n";
+    internal Dictionary<string, string> Answers = [];
     internal bool Disconnected, SilentAll;
     internal string Mode = "wifi", DisconnectOn = "";
     internal HashSet<string> Refuse = [], Ignore = [], Silent = [];
@@ -80,7 +81,8 @@ internal sealed class Simulation : ITransport
         else if (name == "wifi_update_params") Saved = new(staged);
         else if (name == "reset_printer") Mode = staged["switch_wifi_eth"];
         if (Silent.Contains(get ? "get_" + name : name)) return;
-        byte[] response = Encoding.UTF8.GetBytes(result + '\0');
+        if (!set) result = Answers.GetValueOrDefault(name, result);
+        byte[] response = Encoding.UTF8.GetBytes(result.EndsWith("\r\n", StringComparison.Ordinal) ? result : result + '\0');
         int split = Math.Min(4, response.Length);
         Replies.Enqueue([]);
         Replies.Enqueue(response[..split]);
