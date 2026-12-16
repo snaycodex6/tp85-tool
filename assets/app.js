@@ -1,0 +1,737 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const show = (id, yes) => { $(id).hidden = !yes; };
+const text = (id, value) => { $(id).textContent = value; };
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+// WKWebView returns a promise directly. WebView2 answers on a message event.
+function windowsBridge(webview) {
+  if (!webview) return null;
+  const pending = new Map();
+  let sequence = 0;
+  webview.addEventListener('message', ({ data }) => {
+    const request = pending.get(data?.id);
+    if (!request) return;
+    pending.delete(data.id);
+    clearTimeout(request.timer);
+    request.resolve(data.reply);
+  });
+  return {
+    postMessage(body) {
+      return new Promise((resolve, reject) => {
+        const id = ++sequence;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error('Réponse indisponible. Relisez les réglages avant tout nouvel envoi.'));
+        }, 90000);
+        pending.set(id, { resolve, timer });
+        try { webview.postMessage({ id, body }); }
+        catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
+      });
+    }
+  };
+}
+const bridge = window.webkit?.messageHandlers?.printer || windowsBridge(window.chrome?.webview);
+const state = {
+  mode: 'usb', device: null, ip: '', port: 9100, netSerial: '', status: null, devices: [],
+  busy: false, polling: false, nextRetry: 0, tab: 'wifi', screen: 'wifi',
+  networks: [], pending: null, manualChoice: false, logs: []
+};
+const labels = {
+  status: 'Lecture de l’état', scan: 'Recherche des réseaux', switch: 'Changement d’interface',
+  test: 'Ticket de test', config_page: 'Page de configuration', info: 'Diagnostic',
+  wifi: 'Configuration Wi-Fi', ap: 'Point d’accès', wifi_default: 'Réinitialisation Wi-Fi',
+  verify: 'Vérification des réglages', identify: 'Contrôle réseau', discover: 'Recherche Bonjour',
+  raw_get: 'Lecture manuelle', raw_set: 'Écriture manuelle', raw_do: 'Commande manuelle'
+};
+const names = {
+  model: 'Modèle', serial_no: 'Nº de série', version: 'Micrologiciel', switch_wifi_eth: 'Interface',
+  wifi_version: 'Version Wi-Fi', wifi_mac: 'MAC Wi-Fi', wifi_mode: 'Mode Wi-Fi', wifi_sta_name: 'Réseau Wi-Fi',
+  wifi_sta_auth: 'Sécurité', wifi_sta_encry: 'Chiffrement', wifi_dhcp: 'DHCP Wi-Fi', wifi_sta_ip: 'IP Wi-Fi',
+  wifi_wep_keyid: 'Numéro de clé', wifi_gatew: 'Passerelle', wifi_netmask: 'Masque', wifi_ap_name: 'Point d’accès', wifi_ap_ip: 'IP du point d’accès',
+  wifi_ap_auth: 'Sécurité du point d’accès', wifi_ap_channel: 'Canal', eth_dhcp: 'DHCP Ethernet',
+  eth_mask: 'Masque Ethernet', eth_ip: 'IP Ethernet', eth_gateway: 'Passerelle Ethernet', eth_mac: 'MAC Ethernet'
+};
+const security = { WPA2PSK: 'WPA2', WPAPSK: 'WPA', OPEN: 'Ouvert', SHARED: 'WEP' };
+const connection = () => state.mode === 'usb'
+  ? { mode: 'usb', usb_id: state.device?.id || '', session: state.device?.session || '' }
+  : { mode: 'net', ip: state.ip, port: state.port, serial: state.netSerial };
+
+function log(message) {
+  const hour = new Date().toLocaleTimeString('fr-FR');
+  state.logs.push(hour + '  ' + message);
+  if (state.logs.length > 200) state.logs.shift();
+  text('log', state.logs.join('\n'));
+  $('log').scrollTop = $('log').scrollHeight;
+}
+async function request(action, params = {}) {
+  if (!bridge) throw new Error('Ouvrez TP85 Tool pour accéder à l’imprimante.');
+  const result = await bridge.postMessage({ action, ...params, verbose: $('verbose').checked });
+  if (labels[action]) {
+    const report = result.ok ? (result.data?.pending ? ' · envoyé' : ' · terminé') : ' · échec';
+    log(labels[action] + report + (result.log ? '\n' + result.log : ''));
+  }
+  if (!result.ok) {
+    const error = new Error(result.data?.error || 'Impossible de communiquer avec l’imprimante.');
+    error.code = result.data?.code;
+    throw error;
+  }
+  return result.data;
+}
+function printer(action, params = {}) {
+  if (state.mode === 'usb' && !state.device) throw new Error('Choisissez une imprimante USB.');
+  return request(action, { ...connection(), ...params });
+}
+
+let toastTimer;
+function toast(message) {
+  text('toast', message);
+  show('toast', true);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => show('toast', false), 3300);
+}
+function notice(message = '', kind = 'error') {
+  show('notice', !!message);
+  $('notice').className = kind;
+  text('notice-text', message);
+  if (message) $('scroll').scrollTop = 0;
+}
+function screen(name) {
+  state.screen = name;
+  for (const id of ['wifi', 'tools', 'progress', 'done']) show(id + '-view', id === name);
+  if (['wifi', 'tools'].includes(name)) state.tab = name;
+  for (const tab of ['wifi', 'tools']) {
+    const button = $('show-' + tab);
+    if (state.tab === tab) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  $('scroll').scrollTop = 0;
+}
+function lock() {
+  const enabled = !!state.status && !state.busy;
+  document.querySelectorAll('[data-lock]').forEach(node => { node.disabled = state.busy; });
+  document.querySelectorAll('[data-connected]').forEach(node => { node.disabled = !enabled; });
+  const blocked = state.mode === 'net' && state.status?.interface === 'eth';
+  if (blocked || !hasModule()) for (const id of ['scan', 'save', 'show-list', 'save-ap']) $(id).disabled = true;
+  $('check-network').disabled = !enabled;
+  $('switch-interface').disabled = !enabled || state.mode !== 'usb' || !state.status?.interface;
+  $('verify').disabled = state.busy;
+  $('back').disabled = state.busy;
+  $('show-wifi').disabled = state.busy;
+  $('show-tools').disabled = state.busy;
+}
+function hasModule() {
+  const s = state.status;
+  return !!s && ((s.wifi_module && s.readOK) || s.interface === 'eth');
+}
+function render(hint = '', phase = '') {
+  const s = state.status, usb = state.mode === 'usb';
+  document.body.classList.toggle('connected', !!s);
+  $('usb').setAttribute('aria-pressed', String(usb));
+  $('net').setAttribute('aria-pressed', String(!usb));
+  const model = state.device?.name || s?.model || 'TP85 / TP90';
+  text('model', /^OXHOO/i.test(model) ? model : 'OXHOO ' + model);
+  text('link-text', phase || (s ? (usb ? 'Connectée en USB' : 'Connectée au réseau') :
+    usb ? (state.devices.length > 1 ? 'Sélection requise' : 'En attente de connexion') : 'Hors ligne'));
+  $('link').className = phase ? '' : s ? 'ready' : hint ? 'error' : '';
+  show('device-picker', usb && state.devices.length > 1);
+  show('facts', !!s);
+  show('device-hint', !s);
+  text('device-hint', hint || (usb ? (state.devices.length > 1 ? 'Sélectionnez l’imprimante à configurer.' :
+    'Branchez l’imprimante en USB et allumez-la. La détection est automatique.') : 'Vérifiez l’adresse de l’imprimante et votre réseau.'));
+  text('serial', s?.serial || '—');
+  const ethernet = s?.interface === 'eth';
+  const ap = s?.mode === 'ap';
+  text('active-interface', ethernet ? 'Ethernet' : ap ? 'Point d’accès' : s?.mode === 'client' || s?.interface === 'wifi' ? 'Wi-Fi' : 'Non précisée');
+  const ip = (ethernet ? s.eth_ip : s?.ip) || (!usb ? state.ip : '');
+  const showModule = ethernet && !ip;
+  text('ip-label', showModule ? 'Module Wi-Fi' : ethernet ? 'IP Ethernet' : ap ? 'IP du point d’accès' : 'IP Wi-Fi');
+  text('copy-ip', showModule ? (s.wifi_module ? 'Détecté' : 'À vérifier') : ip || '—');
+  $('copy-ip').classList.toggle('module-state', showModule);
+  $('copy-ip').title = ip ? 'Copier l’adresse IP' : '';
+  $('copy-ip').disabled = !ip;
+  show('ethernet', ethernet);
+  show('module-warning', !!s && !hasModule());
+  show('activate', usb);
+  text('ethernet-help', usb ? 'Le Wi-Fi remplacera la connexion Ethernet.' : 'Branchez l’imprimante en USB pour activer le Wi-Fi.');
+  text('switch-interface', ethernet ? 'Activer le Wi-Fi' : 'Activer Ethernet');
+  lock();
+}
+function resetSecrets() {
+  for (const id of ['password', 'ap-password', 'raw-value']) $(id).value = '';
+  for (const button of document.querySelectorAll('.reveal')) reveal(button, false);
+}
+function resetForm() {
+  $('sta').reset();
+  $('ap').reset();
+  resetSecrets();
+  state.pending = null;
+  state.networks = [];
+  state.manualChoice = false;
+  show('scan-note', false);
+  show('validation', false);
+  show('ap-error', false);
+  show('result', false);
+  text('result', '');
+  $('raw-name').value = '';
+  $('networks').replaceChildren();
+  $('diagnostic').replaceChildren();
+  fields();
+  screen('wifi');
+  notice();
+}
+function selectDevice(device) {
+  if (state.mode !== 'usb' || (state.device && state.device.id !== device?.id)) resetForm();
+  state.device = device;
+  state.mode = 'usb';
+  state.status = null;
+  state.nextRetry = 0;
+  $('device').value = device?.id || '';
+  render();
+}
+function listDevices(devices) {
+  const changed = devices.map(d => d.id).join('|') !== state.devices.map(d => d.id).join('|');
+  state.devices = devices;
+  if (changed) {
+    const options = devices.map(d => new Option([d.name, d.serial || d.pair].join(' · '), d.id));
+    $('device').replaceChildren(new Option('Choisir une imprimante…', ''), ...options);
+    $('device').value = state.device?.id || '';
+  }
+  show('device-picker', state.mode === 'usb' && devices.length > 1);
+}
+function setStatus(status) {
+  state.status = status;
+  if (!hasModule()) state.nextRetry = Date.now() + 15000;
+  if (state.mode === 'net' && !state.netSerial) state.netSerial = status.raw?.serial_no || '';
+  if (!state.manualChoice && status.mode === 'client' && status.ssid) {
+    $('ssid').value = status.ssid;
+    if (Object.hasOwn(security, status.auth)) $('auth').value = status.auth;
+    if (status.raw.wifi_wep_keyid) $('wep').value = status.raw.wifi_wep_keyid;
+    if (['TKIP', 'AES'].includes(status.raw.wifi_sta_encry)) $('cipher').value = status.raw.wifi_sta_encry;
+    $('ipmode').value = status.raw.wifi_dhcp === 'disable' ? 'static' : 'dhcp';
+    if ($('ipmode').value === 'static') {
+      $('static-ip').value = status.ip;
+      $('gateway').value = status.raw.wifi_gatew || '';
+      $('netmask').value = status.raw.wifi_netmask || '';
+    }
+    fields();
+  }
+  render();
+}
+
+async function task(fn, { writing = false, silent = false } = {}) {
+  if (state.busy) return;
+  state.busy = true;
+  lock();
+  if (!silent) notice();
+  try {
+    if (writing) await request('writing', { active: true });
+    await fn();
+  } catch (error) {
+    if (!state.status || ['absent', 'access', 'busy', 'timeout', 'usb', 'network', 'changed', 'disconnected'].includes(error.code)) {
+      state.status = null;
+      state.nextRetry = Date.now() + 4500;
+      render(error.message);
+    }
+    if (state.screen === 'progress') screen(state.tab);
+    notice(error.message);
+  } finally {
+    if (writing) await request('writing', { active: false }).catch(() => {});
+    state.busy = false;
+    lock();
+  }
+}
+
+async function refresh(silent = false) {
+  if (state.mode === 'usb' && !state.device) return poll(true);
+  if (!silent && state.screen === 'done' && state.pending) return task(() => verifyPending(true));
+  await task(async () => {
+    $('refresh').classList.add('spinning');
+    render('', 'Lecture en cours…');
+    try {
+      setStatus(await printer('status'));
+      if (silent && $('notice').classList.contains('error')) notice();
+      if (!silent) toast('État actualisé.');
+    } finally { $('refresh').classList.remove('spinning'); }
+  }, { silent });
+}
+async function poll(force = false) {
+  if (state.busy || state.polling || state.mode !== 'usb' || $('dialog').open || !bridge) return;
+  state.polling = true;
+  try {
+    const { devices } = await request('detect_usb');
+    if (state.busy || state.mode !== 'usb' || $('dialog').open) return;
+    listDevices(devices);
+    const previous = state.device;
+    const current = devices.find(d => d.id === previous?.id);
+    if (!current && previous) {
+      selectDevice(null);
+      log('Imprimante USB débranchée');
+    }
+    if (!state.device && devices.length === 1) selectDevice(devices[0]);
+    if (current && previous.session !== current.session) {
+      resetSecrets();
+      selectDevice(current);
+    }
+    if (!state.device) {
+      render();
+      if (force && !devices.length) toast('Aucune TP85 ou TP90 détectée.');
+      return;
+    }
+    if ((!state.status || !hasModule()) && (force || Date.now() >= state.nextRetry)) await refresh(true);
+  } catch (error) {
+    state.status = null;
+    render(error.message);
+  } finally { state.polling = false; }
+}
+
+const dialog = $('dialog');
+function panel(id, title, body = '') {
+  for (const name of ['confirm', 'networks', 'network', 'log-view', 'diagnostic']) show(name, name === id);
+  text('dialog-title', title);
+  text('dialog-body', body);
+  dialog.returnValue = '';
+  dialog.showModal();
+}
+function confirmAction(title, body, accept = 'Confirmer', destructive = false) {
+  text('accept', accept);
+  $('accept').className = destructive ? 'danger' : 'primary';
+  panel('confirm', title, body);
+  $('cancel').focus();
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), { once: true }));
+}
+$('close').onclick = $('cancel').onclick = () => dialog.close();
+$('accept').onclick = () => dialog.close('accept');
+$('dismiss').onclick = () => notice();
+$('usb').onclick = () => {
+  if (state.mode !== 'usb') selectDevice(null);
+  poll(true);
+};
+$('device').onchange = () => {
+  selectDevice(state.devices.find(d => d.id === $('device').value) || null);
+  if (state.device) refresh(true);
+};
+$('refresh').onclick = () => refresh(false);
+for (const tab of ['wifi', 'tools']) $('show-' + tab).onclick = () => { notice(); screen(tab); };
+$('journal').onclick = () => {
+  if (!state.logs.length) text('log', 'Aucune opération enregistrée.');
+  panel('log-view', 'Journal de la session');
+  $('log').scrollTop = $('log').scrollHeight;
+};
+$('clear-log').onclick = () => {
+  state.logs = [];
+  text('log', 'Journal effacé.');
+};
+async function copy(value, button) {
+  try {
+    await request('copy', { text: value });
+    if (button) {
+      const old = Array.from(button.childNodes);
+      button.textContent = 'Copié';
+      button.disabled = true;
+      setTimeout(() => { button.replaceChildren(...old); button.disabled = false; }, 1400);
+    } else toast('Adresse IP copiée.');
+  } catch { toast('Copie indisponible.'); }
+}
+$('copy-log').onclick = () => copy(state.logs.join('\n'), $('copy-log'));
+$('copy-ip').onclick = () => copy($('copy-ip').textContent);
+
+function row(title, detail, action, glyph = 'wifi') {
+  const button = document.createElement('button');
+  const label = document.createElement('span');
+  label.textContent = title;
+  const meta = document.createElement('small');
+  meta.textContent = detail;
+  button.append(icon(glyph), label, meta);
+  button.onclick = action;
+  return button;
+}
+function errorAt(id, message, field) {
+  text(id, message);
+  show(id, !!message);
+  if (message) {
+    if (field) $(field).focus();
+    $(id).scrollIntoView({ block: 'nearest' });
+  }
+}
+function ipv4(value) {
+  const chunks = value.split('.');
+  return chunks.length === 4 && chunks.every(v => /^(0|[1-9][0-9]{0,2})$/.test(v) && +v < 256)
+    && +chunks[0] > 0 && +chunks[0] < 224 && +chunks[0] !== 127;
+}
+$('net').onclick = () => {
+  $('hosts').replaceChildren();
+  show('net-error', false);
+  panel('network', 'Connexion réseau', 'Saisissez l’adresse de l’imprimante sur votre réseau ou utilisez Bonjour.');
+  $('ip').focus();
+};
+$('discover').onclick = async () => {
+  const button = $('discover');
+  button.disabled = true;
+  show('net-error', false);
+  text('hosts', 'Recherche des imprimantes…');
+  try {
+    const { devices } = await request('discover');
+    if (!devices.length) text('hosts', 'Aucune imprimante annoncée. Entrez son adresse IP ci-dessus.');
+    else $('hosts').replaceChildren(...devices.map(d => row(d.name, d.ip, () => {
+      $('ip').value = d.ip;
+      $('port').value = d.port;
+    }, 'network')));
+  } catch (error) { text('hosts', error.message); }
+  finally { button.disabled = false; }
+};
+$('connect').onsubmit = event => {
+  event.preventDefault();
+  const ip = $('ip').value.trim(), port = Number($('port').value);
+  if (!ipv4(ip)) return errorAt('net-error', 'Adresse IPv4 invalide.', 'ip');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return errorAt('net-error', 'Port invalide.', 'port');
+  dialog.close();
+  task(async () => {
+    resetForm();
+    state.mode = 'net';
+    state.ip = ip;
+    state.netSerial = '';
+    state.port = port;
+    state.device = null;
+    state.status = null;
+    render('', 'Connexion en cours…');
+    setStatus(await printer('status'));
+  });
+};
+function reveal(button, visible) {
+  const field = $(button.getAttribute('aria-controls'));
+  field.type = visible ? 'text' : 'password';
+  button.replaceChildren(icon(visible ? 'hidden' : 'eye'));
+  button.setAttribute('aria-pressed', String(visible));
+  button.setAttribute('aria-label', (visible ? 'Masquer' : 'Afficher') + ' le mot de passe');
+}
+for (const button of document.querySelectorAll('.reveal')) {
+  button.onclick = () => reveal(button, button.getAttribute('aria-pressed') !== 'true');
+}
+function fields() {
+  const auth = $('auth').value;
+  show('wep-field', auth === 'SHARED');
+  show('encryption', auth.startsWith('WPA'));
+  show('static-fields', $('ipmode').value === 'static');
+  show('password-field', auth !== 'OPEN');
+  if (auth === 'OPEN') $('password').value = '';
+}
+for (let i = 1; i <= 11; i++) $('channel').add(new Option(String(i), String(i), i === 6, i === 6));
+$('auth').onchange = $('ipmode').onchange = fields;
+$('sta').oninput = () => {
+  state.manualChoice = true;
+  show('validation', false);
+};
+$('ssid').addEventListener('input', () => show('scan-note', false));
+$('ap').oninput = () => show('ap-error', false);
+
+function progress(title, message) {
+  notice();
+  screen('progress');
+  text('progress-title', title);
+  text('progress-help', message);
+  text('progress-elapsed', '');
+}
+function done(title, message, good = false, retry = false) {
+  screen('done');
+  $('done-icon').className = 'big-icon ' + (good ? 'good' : 'warning');
+  $('done-icon').replaceChildren(icon(good ? 'check' : 'info'));
+  text('done-title', title);
+  text('done-text', message);
+  show('check-network', false);
+  show('verify', retry);
+  $('back').className = retry ? '' : 'primary';
+}
+function sameDevice() {
+  return state.mode === 'usb' ? state.device?.id : state.ip + ':' + state.port;
+}
+
+// Never resend a write after losing USB. Only read until the original device
+// reappears. A re-enumerated device has a fresh session even on the same port.
+async function waitForDevice({ target, expected, quick = false }) {
+  const initial = sameDevice();
+  const deadline = Date.now() + (quick ? 14000 : 55000);
+  const start = Date.now();
+  let last = null, lastError = '', matchingReads = 0;
+  state.status = null;
+  render(state.mode === 'usb' ? 'Laissez le câble branché pendant la vérification.' : 'Vérification de la connexion réseau.', 'Reconnexion…');
+  while (Date.now() < deadline) {
+    text('progress-elapsed', 'Vérification en cours · ' + Math.floor((Date.now() - start) / 1000) + ' s');
+    await wait(last || lastError ? 2500 : quick ? 400 : 4000);
+    try {
+      if (state.mode === 'usb') {
+        const { devices } = await request('detect_usb');
+        listDevices(devices);
+        const device = devices.find(d => d.id === initial);
+        if (!device) {
+          matchingReads = 0;
+          lastError = 'L’imprimante ne s’est pas reconnectée en USB.';
+          continue;
+        }
+        state.device = device;
+      }
+      const result = await printer(expected ? 'verify' : 'status', expected ? { expected } : {});
+      last = result;
+      lastError = '';
+      if (target && result.interface === target && (target !== 'wifi' || (result.readOK && result.wifi_module))) {
+        setStatus(result);
+        return result;
+      }
+      if (expected) {
+        matchingReads = result.verified ? matchingReads + 1 : 0;
+        if (matchingReads < 2) continue;
+        // A module may return staged values before reboot. Require two fresh
+        // sessions, then allow DHCP to settle without resending the passphrase.
+        if (!quick && expected.wifi_dhcp === 'enable' && !result.ip && Date.now() - start < 30000) {
+          text('progress-help', 'Réglages relus. En attente de l’adresse IP attribuée par le réseau.');
+          continue;
+        }
+        setStatus(result);
+        return result;
+      }
+    } catch (error) {
+      matchingReads = 0;
+      lastError = error.message;
+      if (error.code === 'changed' && state.mode === 'net') break;
+    }
+  }
+  if (last && !lastError) {
+    setStatus(last);
+    if (matchingReads >= 2 && last.verified) return last;
+  } else render(lastError);
+  const missing = [...(last?.mismatched || []), ...(last?.missing || [])].map(key => names[key] || key);
+  const detail = missing.length ? 'Vérifiez les champs « ' + missing.join(' », « ') + ' ».' : '';
+  throw new Error(lastError || detail || (target ? 'La nouvelle interface n’a pas été confirmée.' : 'La relecture n’a pas confirmé les réglages.'));
+}
+async function switchInterface(target) {
+  progress(target === 'wifi' ? 'Activation du Wi-Fi' : 'Activation d’Ethernet',
+    'L’imprimante va redémarrer. Laissez le câble USB branché.');
+  await printer('switch', { confirmed: true, target });
+  progress('Reconnexion en USB', 'L’application attend le retour de la même imprimante.');
+  await waitForDevice({ target });
+  state.networks = [];
+  screen(state.tab);
+}
+function askSwitch(target, purpose = '') {
+  const wifi = target === 'wifi';
+  return confirmAction(wifi ? 'Activer le Wi-Fi ?' : 'Réactiver Ethernet ?',
+    (wifi ? 'La connexion Ethernet sera désactivée.' : 'La connexion Wi-Fi sera désactivée.') +
+    ' L’imprimante redémarrera. Laissez le câble USB branché.' + purpose,
+    wifi ? 'Activer le Wi-Fi' : 'Activer Ethernet');
+}
+function switchButton(target) {
+  task(async () => {
+    if (!await askSwitch(target)) return;
+    await switchInterface(target);
+    notice(target === 'wifi' ? 'Interface Wi-Fi active. Choisissez un réseau.' : 'Interface Ethernet active.', 'good');
+  }, { writing: true });
+}
+$('activate').onclick = () => searchWiFi();
+$('switch-interface').onclick = () => switchButton(state.status?.interface === 'eth' ? 'wifi' : 'eth');
+
+function chooseNetwork() {
+  const list = state.networks.map(net => {
+    const known = Object.hasOwn(security, net.security);
+    const button = row(net.ssid, known ? security[net.security] : 'Non pris en charge', () => {
+      if (!known) return;
+      if ($('ssid').value !== net.ssid) $('password').value = '';
+      $('ssid').value = net.ssid;
+      $('auth').value = net.security;
+      $('cipher').value = /TKIP/i.test(net.extra) && !/AES/i.test(net.extra) ? 'TKIP' : 'AES';
+      state.manualChoice = true;
+      show('validation', false);
+      show('scan-note', false);
+      fields();
+      dialog.close();
+      $(net.security === 'OPEN' ? 'save' : 'password').focus();
+    });
+    button.disabled = !known;
+    return button;
+  });
+  const manual = row('Autre réseau…', 'Saisie manuelle', () => {
+    dialog.close();
+    $('ssid').focus();
+    $('ssid').select();
+  }, 'code');
+  $('networks').replaceChildren(...list, manual);
+  panel('networks', 'Réseaux disponibles', 'Réseaux détectés par l’imprimante.');
+}
+async function searchWiFi() {
+  const needsSwitch = state.status?.interface === 'eth';
+  let scanned = false;
+  await task(async () => {
+    if (needsSwitch) {
+      if (!await askSwitch('wifi', ' La recherche démarrera ensuite.')) return;
+      await switchInterface('wifi');
+    }
+    state.networks = [];
+    progress('Recherche des réseaux', 'L’imprimante recherche les réseaux Wi-Fi à proximité.');
+    const { networks } = await printer('scan');
+    screen('wifi');
+    state.networks = networks;
+    scanned = true;
+    show('scan-note', !networks.length);
+    if (!networks.length) {
+      text('scan-note', 'Aucun réseau détecté. Saisissez le nom exact du réseau 2,4 GHz.');
+    }
+  }, { writing: needsSwitch });
+  if (scanned && !state.networks.length) $('ssid').focus();
+  if (scanned && state.networks.length && !dialog.open && !state.busy && state.screen === 'wifi') chooseNetwork();
+}
+$('scan').onclick = searchWiFi;
+$('show-list').onclick = () => state.networks.length ? chooseNetwork() : searchWiFi();
+
+function plan(ap) {
+  const name = $(ap ? 'ap-name' : 'ssid').value;
+  const password = $(ap ? 'ap-password' : 'password').value;
+  if (ap) return {
+    ssid: name, password, auth: password ? 'WPA2PSK' : 'OPEN',
+    ip_ap: $('ap-ip').value.trim(), channel: $('channel').value
+  };
+  const auth = $('auth').value;
+  const isStatic = $('ipmode').value === 'static';
+  return {
+    ssid: name, password: auth === 'OPEN' ? '' : password, auth,
+    encry: $('cipher').value, wep_keyid: $('wep').value,
+    static_ip: isStatic ? $('static-ip').value.trim() : '',
+    gateway: isStatic ? $('gateway').value.trim() : '',
+    netmask: isStatic ? $('netmask').value.trim() : ''
+  };
+}
+async function verifyPending(quick = false) {
+  const { expected, acknowledged, device } = state.pending;
+  if (device !== sameDevice()) throw new Error('Choisissez l’imprimante utilisée pour cet enregistrement.');
+  progress('Vérification des réglages', 'Laissez l’imprimante allumée. Le module Wi-Fi peut prendre environ 30 secondes pour redémarrer.');
+  try {
+    const s = await waitForDevice({ expected, quick });
+    const details = s.ip ? 'L’imprimante indique l’adresse ' + s.ip + '.' : 'Aucune adresse IP attribuée pour le moment.';
+    const saved = 'Réseau « ' + s.ssid + ' » et paramètres relus sur l’imprimante.';
+    const ap = expected.wifi_mode === '2';
+    if (!acknowledged) {
+      done('Confirmation partielle', saved + ' La commande finale n’a pas été confirmée. Vérifiez la connexion au réseau.', false, true);
+    } else {
+      done('Réglages enregistrés', saved + '\n' + details +
+        (ap ? '' : s.ip ? '\nLa connexion au réseau reste à vérifier.' :
+        '\nVérifiez le mot de passe et la disponibilité du Wi-Fi 2,4 GHz.'), true, true);
+    }
+    if (!ap && s.ip && s.raw?.serial_no && state.mode === 'usb') {
+      show('check-network', true);
+      $('check-network').disabled = false;
+    }
+  } catch (error) {
+    done('Enregistrement à vérifier',
+      error.message + ' Vérifiez la connexion à l’imprimante puis relancez la lecture. Aucun réglage ne sera renvoyé.', false, true);
+  }
+}
+function submit(ap) {
+  const errorId = ap ? 'ap-error' : 'validation';
+  const data = plan(ap);
+  if (!state.status || state.busy || !hasModule() || (state.mode === 'net' && state.status.interface === 'eth')) return;
+  if (!ap && $('ipmode').value === 'static' && !data.static_ip) {
+    return errorAt(errorId, 'Saisissez une adresse IP fixe.', 'static-ip');
+  }
+  task(async () => {
+    try { await request(ap ? 'validate_ap' : 'validate_wifi', data); }
+    catch (error) { return errorAt(errorId, error.message); }
+    show(errorId, false);
+    const needsSwitch = state.status.interface === 'eth';
+    const target = ap ? 'Créer le point d’accès « ' + data.ssid + ' »' : 'Rejoindre « ' + data.ssid + ' »';
+    const warning = [];
+    if (needsSwitch) warning.push('La connexion Ethernet sera désactivée et l’imprimante redémarrera.');
+    if (data.auth === 'OPEN') warning.push('Ce réseau ouvert ne demande aucun mot de passe.');
+    if (state.mode === 'net') warning.push('Sur le réseau local, ces réglages sont envoyés en clair. Préférez l’USB pour le mot de passe.');
+    warning.push('Ces réglages remplaceront la configuration Wi-Fi actuelle.' + (state.mode === 'usb' ? ' Laissez le câble USB branché.' : ' La connexion réseau peut être interrompue.'));
+    if (!await confirmAction(target + ' ?', warning.join('\n\n'), needsSwitch ? 'Activer et enregistrer' : 'Enregistrer')) return;
+    let receipt;
+    try {
+      if (needsSwitch) await switchInterface('wifi');
+      progress('Enregistrement en cours', 'Les paramètres sont envoyés à l’imprimante.');
+      receipt = await printer(ap ? 'ap' : 'wifi', { ...data, confirmed: true });
+    } finally {
+      data.password = '';
+      resetSecrets();
+    }
+    state.pending = { expected: receipt.expected, acknowledged: receipt.acknowledged, device: sameDevice() };
+    state.manualChoice = false;
+    await verifyPending();
+  }, { writing: true });
+}
+$('sta').onsubmit = event => { event.preventDefault(); submit(false); };
+$('ap').onsubmit = event => { event.preventDefault(); submit(true); };
+$('verify').onclick = () => task(() => verifyPending(true));
+$('back').onclick = () => { state.pending = null; screen(state.tab); };
+$('check-network').onclick = () => task(async () => {
+  const s = state.status;
+  $('check-network').disabled = true;
+  try {
+    if (!s?.ip || !s.raw.serial_no) throw new Error('Relisez les réglages pour retrouver l’adresse de l’imprimante.');
+    await request('identify', { mode: 'net', ip: s.ip, port: 9100, serial: s.raw.serial_no });
+    $('done-icon').className = 'big-icon good';
+    $('done-icon').replaceChildren(icon('check'));
+    text('done-title', 'Imprimante joignable');
+    text('done-text', 'La même imprimante répond sur ' + s.ip + ' au port 9100. Vous pouvez débrancher le câble USB.');
+    show('check-network', false);
+  } catch {
+    text('done-text', 'Les réglages ont été relus. Vérifiez le mot de passe, le réseau de cet ordinateur et l’autorisation d’accès au réseau local.');
+  } finally { $('check-network').disabled = false; }
+});
+function simple(action) {
+  task(async () => {
+    const result = await printer(action);
+    toast(result.message);
+  });
+}
+$('ticket').onclick = () => simple('test');
+$('config-page').onclick = () => simple('config_page');
+$('info').onclick = () => task(async () => {
+  progress('Diagnostic', 'Lecture des informations Wi-Fi et Ethernet disponibles.');
+  const data = await printer('info');
+  setStatus(data);
+  screen('tools');
+  const list = [];
+  for (const [key, label] of Object.entries(names)) {
+    const value = data.raw[key];
+    if (!value) continue;
+    const div = document.createElement('div'), term = document.createElement('dt'), description = document.createElement('dd');
+    term.textContent = label;
+    description.textContent = value;
+    div.append(term, description);
+    list.push(div);
+  }
+  $('diagnostic').replaceChildren(...list);
+  panel('diagnostic', 'Informations de l’imprimante', 'Valeurs renvoyées par le micrologiciel.');
+});
+$('reset').onclick = () => task(async () => {
+  if (!await confirmAction('Réinitialiser le Wi-Fi ?', 'Les réglages Wi-Fi de cette imprimante seront effacés.', 'Réinitialiser', true)) return;
+  const result = await printer('wifi_default', { confirmed: true });
+  resetForm();
+  state.status = null;
+  state.nextRetry = Date.now() + 5000;
+  render('Patientez pendant le redémarrage du module Wi-Fi.');
+  notice(result.message, 'warning');
+}, { writing: true });
+for (const verb of ['get', 'set', 'do']) {
+  $('raw-' + verb).onclick = () => task(async () => {
+    const name = $('raw-name').value.trim();
+    if (!/^[a-zA-Z0-9_]{1,64}$/.test(name)) throw new Error('Indiquez le nom du paramètre ou de la commande.');
+    if (verb !== 'get' && !await confirmAction('Envoyer « ' + name + ' » ?', 'Cette commande peut modifier les réglages ou redémarrer l’imprimante.', 'Envoyer', true)) return;
+    show('result', false);
+    const value = verb === 'set' ? $('raw-value').value : '';
+    $('raw-value').value = '';
+    const data = await printer('raw_' + verb, { name, value, confirmed: true });
+    text('result', data.result || 'Réponse vide.');
+    show('result', true);
+    $('result').scrollIntoView({ block: 'nearest' });
+  }, { writing: verb !== 'get' });
+}
+
+fields();
+render('', 'Détection en cours…');
+if (bridge) {
+  poll();
+  setInterval(() => poll(), 1600);
+  window.addEventListener('focus', () => poll());
+} else {
+  render('Ouvrez TP85 Tool pour accéder aux périphériques USB.');
+  notice('Cette interface fonctionne dans l’application TP85 Tool sur macOS et Windows.', 'warning');
+}

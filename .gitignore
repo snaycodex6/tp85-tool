@@ -1,0 +1,27 @@
+# Copies personnelles et fichiers locaux
+.sauvegarde*/
+.DS_Store
+._*
+.env
+.env.*
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+
+# Compilation, tests et archives
+.build/
+dist/
+*.app/
+bin/
+obj/
+node_modules/
+__pycache__/
+*.pyc
+*.log
+*.zip
+*.dmg
+*.exe
+*.dll
+*.pdb

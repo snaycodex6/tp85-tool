@@ -1,0 +1,150 @@
+using System.Text;
+using System.Text.Json;
+
+namespace TP85;
+
+internal record UsbDevice(string Id, string Pair, string Name, string Serial, string Session, string Path)
+{
+    public object PublicInfo => new { id = Id, pair = Pair, name = Name, serial = Serial, session = Session, printer = true };
+
+    public static UsbDevice Select(IEnumerable<UsbDevice> devices, string id, string session)
+    {
+        var matches = devices.Where(d => id == "" || d.Id == id || d.Pair == id.ToLowerInvariant()).ToList();
+        if (matches.Count == 0) throw new Issue("Imprimante USB absente. Vérifiez le câble et l’alimentation.", "absent");
+        if (matches.Count != 1) throw new Issue("Plusieurs imprimantes sont branchées. Sélectionnez celle à configurer.", "multiple");
+        if (session != "" && session != matches[0].Session)
+            throw new Issue("L’imprimante a été rebranchée. Relisez son état avant de continuer.", "changed");
+        return matches[0];
+    }
+}
+
+internal record Reply(bool ok, object data, string log = "")
+{
+    public static Reply Failure(Issue error, IEnumerable<string>? lines = null) =>
+        new(false, new { error = error.Message, code = error.Code }, string.Join('\n', (lines ?? []).Append(error.Message)));
+}
+
+// The same JSON contract is used by WebView2, the CLI and the cross-platform tests.
+internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDevice, ITransport> openUsb,
+                              Func<object> discover, Timing? timing = null,
+                              Func<string, int, ITransport>? openTcp = null)
+{
+    public Reply Run(JsonElement request)
+    {
+        List<string> lines = [];
+        try
+        {
+            if (request.ValueKind != JsonValueKind.Object) throw new Issue("Requête JSON invalide.");
+            bool verbose = request.Flag("verbose");
+            var data = Execute(request, line => { if (verbose) lines.Add(line); });
+            return new(true, data, string.Join('\n', lines));
+        }
+        catch (Issue error) { return Reply.Failure(error, lines); }
+        catch (Exception) { return Reply.Failure(new Issue("L’opération a échoué. Vérifiez la connexion.", "error"), lines); }
+    }
+
+    private object Execute(JsonElement body, Action<string> log)
+    {
+        string action = body.Text("action");
+        switch (action)
+        {
+            case "validate_wifi": case "validate_ap":
+                Settings.Plan(body, action == "validate_ap");
+                return new { valid = true };
+            case "detect_usb":
+                var list = devices().Select(d => d.PublicInfo).ToArray();
+                return list.Length == 1 ? new { devices = list, printer = list[0] } : new { devices = list };
+            case "discover": return discover();
+            case "wifi": case "ap": case "switch": case "wifi_default": case "raw_set": case "raw_do":
+                if (!body.Flag("confirmed")) throw new Issue("Confirmez cette opération sur l’imprimante.", "confirmation");
+                break;
+            case "status": case "info": case "verify": case "identify": case "scan":
+            case "test": case "config_page": case "raw_get": break;
+            default: throw new Issue("Action inconnue.");
+        }
+        var plan = action is "wifi" or "ap" ? Settings.Plan(body, action == "ap") : null;
+        string name = body.Text("name");
+        if (action.StartsWith("raw_", StringComparison.Ordinal))
+        {
+            Settings.ValidateName(name);
+            string[] sensitive = ["password", "passphrase", "pwd", "key", "secret", "psk"];
+            if (action == "raw_get" && sensitive.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase)))
+                throw new Issue("La lecture des mots de passe et des clés n’est pas disponible.");
+            if (action == "raw_set") Settings.ValidateText(body.Text("value"), "La valeur");
+        }
+        UsbDevice? usb = null;
+        string ip = body.Text("ip");
+        int port = 9100;
+        switch (body.Text("mode"))
+        {
+            case "usb":
+                usb = UsbDevice.Select(devices(), body.Text("usb_id"), body.Text("session"));
+                break;
+            case "net":
+                if (action == "switch") throw new Issue("Le changement d’interface nécessite une liaison USB.");
+                if (!int.TryParse(body.Text("port", "9100"), out port) || port is < 1 or > 65535 ||
+                    !(Settings.IPv4(ip) || ip == "127.0.0.1"))
+                    throw new Issue("Adresse IPv4 ou port invalide.");
+                break;
+            default: throw new Issue("Choisissez une imprimante USB ou une adresse IP.");
+        }
+
+        using var transport = usb != null ? openUsb(usb) : openTcp?.Invoke(ip, port) ?? new TcpTransport(ip, port);
+        var printer = new Printer(transport, timing ?? Timing.SystemClock, log);
+        printer.Drain();
+        string serial = body.Text("serial");
+        if (usb == null && serial != "" && printer.Get("serial_no").Trim() != serial)
+            throw new Issue("Le numéro de série à cette adresse ne correspond pas à l’imprimante choisie.", "changed");
+        switch (action)
+        {
+            case "identify":
+                if (usb != null || serial == "") throw new Issue("Numéro de série manquant.");
+                return new { matched = true };
+            case "status": case "info": return printer.Snapshot(usb, action == "info", null);
+            case "verify":
+                if (!body.TryGetProperty("expected", out var fields)) throw new Issue("Réglages à contrôler incomplets.");
+                return printer.Snapshot(usb, false, fields);
+            case "scan": return printer.Scan();
+            case "switch": return printer.Switch(body.Text("target"));
+            case "wifi": case "ap": return printer.Apply(plan!);
+            case "test":
+                var ticket = $"TP85 Tool - Test depuis Windows\n{DateTime.Now:dd/MM/yyyy HH:mm:ss}\n\n\n\n\n";
+                transport.Write([0x1b, 64, 0x1b, 97, 1, .. Encoding.ASCII.GetBytes(ticket), 0x1d, 86, 66, 0]);
+                return new { message = "Ticket de test envoyé." };
+            case "config_page":
+                printer.Send("do", "configguration_page"); // Firmware spelling.
+                return new { message = "Page de configuration demandée." };
+            case "wifi_default":
+                printer.Send("do", "wifi_default");
+                return new { message = "Demande de réinitialisation Wi-Fi envoyée." };
+            case "raw_get": return new { result = printer.Get(name) };
+            case "raw_set":
+                printer.Send("setval", name, body.Text("value"));
+                if (!Printer.Ok(printer.Response())) throw new Issue("Écriture non confirmée.", "unconfirmed");
+                return new { result = "OK" };
+            case "raw_do":
+                var reply = printer.Action(name, 3000);
+                return new { result = reply == "" ? "Commande envoyée, sans réponse." : reply };
+            default: throw new Issue("Action inconnue.");
+        }
+    }
+
+    public int Command()
+    {
+        using var input = Console.OpenStandardInput();
+        using var output = Console.OpenStandardOutput();
+        byte[] bytes = new byte[32769];
+        int size = input.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+        Reply reply;
+        try
+        {
+            if (size >= bytes.Length) throw new JsonException();
+            using var request = JsonDocument.Parse(bytes.AsMemory(0, size));
+            reply = Run(request.RootElement);
+        }
+        catch (JsonException) { reply = Reply.Failure(new Issue("Requête JSON invalide.")); }
+        JsonSerializer.Serialize(output, reply);
+        output.WriteByte((byte)'\n');
+        return reply.ok ? 0 : 1;
+    }
+}

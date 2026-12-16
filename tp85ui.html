@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>TP85 Tool</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <script defer src="assets/icons.js"></script>
+  <script defer src="assets/app.js"></script>
+</head>
+<body>
+  <aside aria-label="Imprimante">
+    <div class="rail">
+      <div class="switch" aria-label="Connexion à l’imprimante" role="group">
+        <button id="usb" aria-pressed="true" data-lock><i data-icon="usb"></i>USB</button>
+        <button id="net" aria-pressed="false" data-lock><i data-icon="network"></i>Réseau</button>
+      </div>
+      <div id="device-picker" hidden>
+        <label for="device">Imprimante USB</label>
+        <select id="device" data-lock></select>
+      </div>
+      <div class="product"><img src="assets/printer.svg" alt="" draggable="false"></div>
+      <h2 id="model">OXHOO TP85 / TP90</h2>
+      <div id="link" role="status"><span class="dot"></span><span id="link-text">Détection en cours…</span></div>
+      <div id="device-info">
+        <dl id="facts">
+          <div><dt>Nº de série</dt><dd id="serial">—</dd></div>
+          <div><dt>Interface</dt><dd id="active-interface">—</dd></div>
+          <div id="ip-line"><dt id="ip-label">IP Wi-Fi</dt><dd><button id="copy-ip" class="plain" title="Copier l’adresse IP" disabled>—</button></dd></div>
+        </dl>
+        <p id="device-hint" hidden></p>
+      </div>
+      <div class="device-actions">
+        <button id="refresh" class="quiet" data-lock><i data-icon="refresh"></i><span>Actualiser</span></button>
+        <button id="ticket" class="quiet" data-connected><i data-icon="print"></i>Ticket test</button>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <nav aria-label="Fonctions de l’imprimante">
+      <button id="show-wifi" aria-current="page" data-lock><i data-icon="wifi"></i>Wi-Fi</button>
+      <button id="show-tools" data-lock><i data-icon="tools"></i>Outils</button>
+      <button id="journal" class="quiet"><i data-icon="history"></i>Journal</button>
+    </nav>
+    <div id="scroll">
+      <div id="page">
+        <div id="notice" role="status" hidden><i data-icon="info"></i><div id="notice-text"></div><button id="dismiss" class="plain" aria-label="Fermer"><i data-icon="x"></i></button></div>
+
+        <section id="wifi-view" aria-labelledby="heading">
+          <h1 id="heading">Connexion Wi-Fi</h1>
+          <p class="subtitle">Connectez l’imprimante à un réseau 2,4 GHz.</p>
+          <div class="callout" id="ethernet" hidden>
+            <i data-icon="ethernet"></i>
+            <div><b>Ethernet actif</b><p id="ethernet-help">Le Wi-Fi remplacera la connexion Ethernet.</p></div>
+            <button id="activate" class="plain" data-connected>Activer le Wi-Fi</button>
+          </div>
+          <div class="callout" id="module-warning" hidden>
+            <i data-icon="info"></i>
+            <div><b>Module Wi-Fi non détecté</b><p>Vérifiez que votre modèle dispose du Wi-Fi, puis actualisez son état après le démarrage.</p></div>
+          </div>
+          <form id="sta" autocomplete="off" novalidate>
+            <div class="field">
+              <div class="label-bar">
+                <label for="ssid">Réseau Wi-Fi</label>
+                <button type="button" class="plain" id="scan" data-connected><i data-icon="scan"></i>Rechercher</button>
+              </div>
+              <div class="input-group">
+                <i data-icon="wifi"></i>
+                <input id="ssid" placeholder="Saisir le nom du réseau" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" data-lock>
+                <button id="show-list" type="button" class="plain" aria-label="Choisir un réseau" title="Choisir un réseau" data-connected><i data-icon="down"></i></button>
+              </div>
+              <p class="field-note" id="scan-note" hidden></p>
+            </div>
+            <div class="field" id="password-field">
+              <label for="password">Mot de passe</label>
+              <div class="input-group">
+                <i data-icon="lock"></i>
+                <input type="password" id="password" placeholder="Mot de passe du réseau" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-lock>
+                <button type="button" class="plain reveal" aria-controls="password" aria-label="Afficher le mot de passe" aria-pressed="false"><i data-icon="eye"></i></button>
+              </div>
+            </div>
+            <div class="cols">
+              <div class="field">
+                <label for="auth">Sécurité</label>
+                <select id="auth" data-lock>
+                  <option value="WPA2PSK">WPA2 personnel</option>
+                  <option value="WPAPSK">WPA personnel</option>
+                  <option value="SHARED">WEP</option>
+                  <option value="OPEN">Réseau ouvert</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ipmode">Adresse IP</label>
+                <select id="ipmode" data-lock>
+                  <option value="dhcp">Automatique (DHCP)</option>
+                  <option value="static">Manuelle</option>
+                </select>
+              </div>
+            </div>
+            <div class="field" id="wep-field" hidden>
+              <label for="wep">Numéro de clé WEP</label>
+              <select id="wep" data-lock><option>1</option><option>2</option><option>3</option><option>4</option></select>
+            </div>
+            <div id="static-fields" hidden>
+              <div class="field"><label for="static-ip">Adresse IP fixe</label><input id="static-ip" placeholder="192.168.1.80" data-lock></div>
+              <div class="cols">
+                <div class="field"><label for="netmask">Masque</label><input id="netmask" placeholder="255.255.255.0" data-lock></div>
+                <div class="field"><label for="gateway">Passerelle</label><input id="gateway" placeholder="192.168.1.1" data-lock></div>
+              </div>
+            </div>
+            <details id="encryption">
+              <summary>Options avancées</summary>
+              <div class="field"><label for="cipher">Chiffrement</label><select id="cipher" data-lock><option>AES</option><option>TKIP</option></select></div>
+            </details>
+            <p id="validation" class="validation" role="alert" hidden></p>
+            <button id="save" type="submit" class="primary wide" data-connected><i data-icon="save"></i>Enregistrer sur l’imprimante</button>
+            <p class="footnote"><i data-icon="shield"></i>L’application ne conserve pas le mot de passe.</p>
+          </form>
+        </section>
+
+        <section id="tools-view" hidden>
+          <h1>Outils</h1>
+          <p class="subtitle">Impressions, diagnostic et paramètres de l’imprimante.</p>
+          <div class="tool-row">
+            <button data-connected id="config-page"><i data-icon="print"></i>Page de configuration</button>
+            <button data-connected id="info"><i data-icon="info"></i>Diagnostic</button>
+          </div>
+          <details class="tool">
+            <summary><i data-icon="hotspot"></i>Point d’accès Wi-Fi</summary>
+            <form id="ap" autocomplete="off" novalidate>
+              <p class="field-note">L’imprimante crée son propre réseau et quitte le réseau actuel.</p>
+              <div class="field"><label for="ap-name">Nom du point d’accès</label><input id="ap-name" value="TP85-AP" spellcheck="false" autocorrect="off" data-lock></div>
+              <div class="field"><label for="ap-password">Mot de passe WPA2</label>
+                <div class="input-group"><i data-icon="lock"></i><input id="ap-password" type="password" autocomplete="off" placeholder="Laisser vide pour un réseau ouvert" spellcheck="false" data-lock>
+                <button type="button" class="plain reveal" aria-controls="ap-password" aria-label="Afficher le mot de passe" aria-pressed="false"><i data-icon="eye"></i></button></div>
+              </div>
+              <div class="cols">
+                <div class="field"><label for="ap-ip">Adresse IP</label><input id="ap-ip" value="192.168.1.1" data-lock></div>
+                <div class="field"><label for="channel">Canal</label><select id="channel" data-lock></select></div>
+              </div>
+              <p id="ap-error" class="validation" role="alert" hidden></p>
+              <button id="save-ap" class="primary" data-connected>Créer le point d’accès</button>
+            </form>
+          </details>
+          <details class="tool">
+            <summary><i data-icon="ethernet"></i>Interface et réinitialisation</summary>
+            <p class="field-note">Changer d’interface redémarre l’imprimante. La réinitialisation efface les paramètres Wi-Fi enregistrés.</p>
+            <div class="tool-row">
+              <button id="switch-interface" data-connected>Activer le Wi-Fi</button>
+              <button class="danger" id="reset" data-connected>Réinitialiser le Wi-Fi</button>
+            </div>
+          </details>
+          <details class="tool">
+            <summary><i data-icon="code"></i>Commandes de dépannage</summary>
+            <div class="field"><label for="raw-name">Paramètre ou action</label><input id="raw-name" placeholder="wifi_mac" autocorrect="off" spellcheck="false" data-lock></div>
+            <div class="field"><label for="raw-value">Valeur à écrire</label><input id="raw-value" type="password" autocomplete="off" data-lock></div>
+            <div class="tool-row">
+              <button id="raw-get" data-connected>Lire</button>
+              <button id="raw-set" data-connected>Écrire</button>
+              <button id="raw-do" data-connected>Exécuter</button>
+            </div>
+            <pre id="result" hidden></pre>
+          </details>
+        </section>
+        <section id="progress-view" hidden aria-live="polite">
+          <div class="big-icon"><div class="spinner"></div></div>
+          <h1 id="progress-title"></h1>
+          <p id="progress-help"></p>
+          <p class="elapsed" id="progress-elapsed"></p>
+        </section>
+        <section id="done-view" hidden aria-live="polite">
+          <div class="big-icon" id="done-icon"><i data-icon="check"></i></div>
+          <h1 id="done-title"></h1>
+          <p id="done-text"></p>
+          <div class="tool-row">
+            <button id="check-network" hidden>Tester la connexion</button>
+            <button id="verify" class="primary">Vérifier à nouveau</button>
+            <button id="back">Retour aux réglages</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head"><h2 id="dialog-title"></h2><button class="plain" id="close" aria-label="Fermer"><i data-icon="x"></i></button></div>
+    <p id="dialog-body"></p>
+    <div id="network" hidden>
+      <form id="connect" autocomplete="off" novalidate>
+        <div class="cols address">
+          <div class="field"><label for="ip">Adresse IPv4</label><input id="ip" placeholder="192.168.1.80" spellcheck="false"></div>
+          <div class="field"><label for="port">Port</label><input id="port" value="9100"></div>
+        </div>
+        <p id="net-error" class="validation" role="alert" hidden></p>
+        <div class="tool-row"><button type="button" id="discover" class="quiet"><i data-icon="scan"></i>Bonjour</button><button type="submit" class="primary">Se connecter</button></div>
+      </form>
+      <div id="hosts"></div>
+    </div>
+    <div id="networks" hidden></div>
+    <dl id="diagnostic" hidden></dl>
+    <div id="log-view" hidden>
+      <pre id="log" tabindex="0"></pre>
+      <label class="inline"><input id="verbose" type="checkbox"> Détail des échanges, sans les valeurs</label>
+      <div class="tool-row"><button id="clear-log">Effacer</button><button id="copy-log"><i data-icon="copy"></i>Copier</button></div>
+    </div>
+    <div id="confirm" class="tool-row" hidden>
+      <button id="cancel">Annuler</button><button class="primary" id="accept">Confirmer</button>
+    </div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

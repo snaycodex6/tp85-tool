@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>../.build/TP85Tool.ico</ApplicationIcon>
+    <Product>TP85 Tool</Product>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Description>Configuration des imprimantes OXHOO TP85 / TP90</Description>
+    <RootNamespace>TP85</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only the two WinForms assemblies and the selected RID's native loader. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50"
+                      GeneratePathProperty="true" ExcludeAssets="build;buildTransitive" />
+    <Reference Include="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" />
+    <Reference Include="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.WinForms.dll" />
+    <PackageReference Include="Zeroconf" Version="3.7.16" />
+    <EmbeddedResource Include="../tp85ui.html" LogicalName="tp85ui.html" />
+    <EmbeddedResource Include="../assets/app.js;../assets/icons.js;../assets/style.css;../assets/printer.svg"
+                      LogicalName="assets/%(Filename)%(Extension)" />
+    <None Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt;$(PkgMicrosoft_Web_WebView2)/NOTICE.txt"
+          Link="Licences/WebView2-%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.netcore.app.runtime.win-x64/$(RuntimeFrameworkVersion)/LICENSE.TXT;$(NuGetPackageRoot)microsoft.netcore.app.runtime.win-x64/$(RuntimeFrameworkVersion)/THIRD-PARTY-NOTICES.TXT"
+          Link="Licences/Dotnet-%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.windowsdesktop.app.runtime.win-x64/$(RuntimeFrameworkVersion)/LICENSE"
+          Link="Licences/WindowsDesktop-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Notices.txt" Link="Licences/Notices.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

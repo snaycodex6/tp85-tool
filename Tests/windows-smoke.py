@@ -1,0 +1,15 @@
+"""Launch the Mac-built Windows application without opening a real printer."""
+import json
+import os
+from pathlib import Path
+import subprocess
+
+app = Path(os.environ["TP85_TEST_BINARY"]).resolve()
+result = subprocess.run([str(app), "--request"], input=b'{"action":"detect_usb"}',
+                        check=True, stdout=subprocess.PIPE, timeout=30)
+response = json.loads(result.stdout)
+if response["ok"] is not True or not isinstance(response["data"]["devices"], list):
+    raise RuntimeError("Échec du recensement USB.")
+print("Détection passive USB validée.")
+subprocess.run([str(app), "--check-window"], check=True, timeout=50)
+print("Démarrage de WebView2, ressources et échanges avec le moteur validés.")

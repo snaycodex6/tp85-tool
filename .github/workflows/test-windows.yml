@@ -1,0 +1,51 @@
+name: Test du binaire Windows
+run-name: Test Windows de la pièce jointe ${{ inputs.asset }}
+
+# Test manuel du fichier produit sur Mac. Aucune compilation sur le runner.
+on:
+  workflow_dispatch:
+    inputs:
+      asset:
+        description: Identifiant GitHub de l’archive Windows
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 calculé sur le Mac
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Récupérer les tests de ce commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Télécharger et authentifier l’archive fournie
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ inputs.asset }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          if ($env:ASSET -notmatch '^[1-9][0-9]+$' -or $env:SHA256 -notmatch '^[a-f0-9]{64}$') { throw 'Paramètre invalide' }
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+          $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET"
+          Invoke-WebRequest -Headers $headers -Uri $url -OutFile app.zip
+          if ((Get-FileHash app.zip -Algorithm SHA256).Hash -ne $env:SHA256) { throw 'Empreinte invalide' }
+          Expand-Archive -Path app.zip -DestinationPath 'Test TP85'
+      - name: Vérifier l’exécutable, la détection USB passive et la fenêtre WebView2
+        shell: pwsh
+        run: |
+          $exe = Get-Item 'Test TP85/TP85Tool.exe'
+          $exe.VersionInfo | Format-List FileVersion,ProductVersion,ProductName
+          $env:TP85_TEST_BINARY = $exe.FullName
+          python -B Tests/windows-smoke.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B Tests/network.py

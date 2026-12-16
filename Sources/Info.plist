@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>TP85 Tool</string>
+  <key>CFBundleDisplayName</key><string>TP85 Tool</string>
+  <key>CFBundleIdentifier</key><string>local.tp85tool</string>
+  <key>CFBundleExecutable</key><string>TP85Tool</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>TP85Tool.icns</string>
+  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleShortVersionString</key><string>2.1.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>fr</string>
+  <key>CFBundleLocalizations</key><array><string>fr</string></array>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>TP85 Tool recherche votre imprimante et vérifie sa connexion sur le réseau local.</string>
+  <key>NSBonjourServices</key><array><string>_pdl-datastream._tcp</string></array>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
