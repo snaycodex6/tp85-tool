@@ -29,6 +29,13 @@ class Device(socketserver.BaseRequestHandler):
             if buf.startswith(b"\x10\x04\x01"):
                 sock.sendall(b"\x16")
                 buf = buf[3:]
+            if buf.startswith(b"\x1d\x49\x44"):
+                session.received.append("GS I 68")
+                frame = getattr(session, "serial_frame", b"_POS8888\x00")
+                sock.sendall(frame[:2])
+                time.sleep(.04)
+                sock.sendall(frame[2:])
+                buf = buf[3:]
             while b"\r\n" in buf:
                 line, buf = buf.split(b"\r\n", 1)
                 if not line.startswith(PREFIX):
@@ -45,6 +52,11 @@ class Device(socketserver.BaseRequestHandler):
                     value = "OK"
                     session.values[args[1]] = args[3]
                 elif args[1] == "wifi_scan":
+                    if session.scan_packets is not None:
+                        for delay, packet in session.scan_packets:
+                            time.sleep(delay)
+                            sock.sendall(packet)
+                        continue
                     value = "1\tCafe\tWPA2PSK\t-30\r\n2\tLibre\tOPEN\t-50\r\n"
                 else:
                     value = "OK"
@@ -57,7 +69,7 @@ class Device(socketserver.BaseRequestHandler):
 
 class TestRequest(unittest.TestCase):
     def test_computer_wifi_window_only(self):
-        for action in ("computer_wifi_preview", "computer_wifi_apply"):
+        for action in ("computer_wifi_preview", "computer_wifi_apply", "computer_wifi_networks"):
             with self.subTest(action=action):
                 result = subprocess.run([str(APP), "--request"], input=json.dumps({"action": action}).encode(),
                                         capture_output=True, timeout=5)
@@ -103,6 +115,7 @@ class TestTCP(unittest.TestCase):
                          "wifi_mac": "AC:BC:CC:DC:EE:FF", "wifi_mode": "2",
                          "wifi_ap_name": "AP", "wifi_ap_ip": "192.168.10.1"}
         server.bad = False
+        server.scan_packets = None
         server.received = []
         self.worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .03}, daemon=True)
         self.worker.start()
@@ -134,6 +147,35 @@ class TestTCP(unittest.TestCase):
     def test_fragmented_scan(self):
         self.assertEqual([x["ssid"] for x in self.call("scan")["networks"]], ["Cafe", "Libre"])
 
+    def test_slow_scan_and_security_formats(self):
+        self.server.scan_packets = [
+            (0, b"OK\x00No.\tSSID\tSecurity\tRSSI\r\nNo.\tSSID\tAuthMode\tBand\r\n"),
+            (1.45, b"1\t  Salon  \tWPA2-"),
+            (1.45, b"PSK/AES\t-44\x002\t  Salon  \tWPA2PSK\t-48\r\n"),
+            (0.03, b'3,"Cafe, Bar",WPA2/WPA3-Personal,AES\r\n4;Atelier;WPA2-PSK/WPA3-SAE;-50\r\n'),
+            (0.03, b"Libre\tOPEN\t-60\r\n5\tWPA3 seul\tWPA3-SAE\tAES\r\n6\tBureau\tWPA2-Enterprise\tAES\r\n"),
+            (0.03, b"7\t\tOPEN\t-45\r\n8\tERROR Cafe\t02:00:00:00:00:01\tWPA-PSK/TKIP\x00"),
+        ]
+        rows = self.call("scan")["networks"]
+        self.assertEqual([(r["ssid"], r["security"]) for r in rows], [
+            ("  Salon  ", "WPA2PSK"), ("Cafe, Bar", "WPA2PSK"), ("Atelier", "WPA2PSK"), ("Libre", "OPEN"),
+            ("WPA3 seul", "WPA3SAE"), ("Bureau", "WPA2ENTERPRISE"), ("ERROR Cafe", "WPAPSK")
+        ])
+        self.assertEqual(self.server.received.count('do "wifi_scan"'), 1)
+
+    def test_scan_without_final_terminator(self):
+        self.server.scan_packets = [(0, b"Liberty\tOPEN\tNONE\r\n1234\tWPA2PSK\t-43\r\n"
+                                       b"1\tOPEN\t02:00:00:00:00:01\tWPA2-PSK\r\n"
+                                       b"AP1\tAtelier\t[WPA2-PSK-CCMP][ESS]\t-40")]
+        rows = self.call("scan")["networks"]
+        self.assertEqual([(r["ssid"], r["security"]) for r in rows], [
+            ("Liberty", "OPEN"), ("1234", "WPA2PSK"), ("OPEN", "WPA2PSK"), ("Atelier", "WPA2PSK")
+        ])
+
+    def test_scan_refused(self):
+        self.server.scan_packets = [(0, b"OK\x00FAIL\r\n")]
+        self.assertEqual(self.call("scan", False)["code"], "module")
+
     def test_write_and_read(self):
         receipt = self.call("wifi", confirmed=True, ssid="Pro", password="NoLog-12345", auth="WPA2PSK")
         self.assertTrue(receipt["pending"])
@@ -147,6 +189,27 @@ class TestTCP(unittest.TestCase):
     def test_identity(self):
         self.assertTrue(self.call("identify", serial="SERIAL-8888")["matched"])
         self.assertEqual(self.call("identify", False, serial="another")["code"], "changed")
+
+    def test_escpos_identity(self):
+        self.server.values["serial_no"] = ""
+        proof = self.call("identify", serial="POS8888X", escpos_serial="POS8888")
+        self.assertTrue(proof["matched"])
+        self.assertEqual(proof["via"], "escpos")
+        self.assertEqual(self.call("identify", False, escpos_serial="POS888")["code"], "changed")
+        self.server.serial_frame = b"_POS8888"
+        self.assertEqual(self.call("identify", False, escpos_serial="POS8888")["code"], "unverified")
+        self.assertEqual(self.server.received, ["GS I 68"] * 3)
+
+    def test_wpa2_blank_cipher(self):
+        expected = {"wifi_mode": "1", "wifi_sta_name": "Boutique", "wifi_sta_auth": "WPA2PSK",
+                    "wifi_dhcp": "enable", "wifi_sta_encry": "AES"}
+        self.server.values.update(expected, wifi_sta_encry="")
+        proof = self.call("verify", expected=expected)
+        self.assertTrue(proof["cipher_unreported"] and proof["verified"])
+        self.server.values["wifi_sta_encry"] = "TKIP"
+        proof = self.call("verify", expected=expected)
+        self.assertFalse(proof["verified"])
+        self.assertEqual(proof["mismatched"], ["wifi_sta_encry"])
 
     def test_wrong_address(self):
         self.assertEqual(self.call("status", False, port=70000)["code"], "invalid")

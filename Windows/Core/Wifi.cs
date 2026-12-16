@@ -4,9 +4,11 @@ namespace TP85;
 
 internal sealed partial class Printer
 {
-    private string Setting(string name, int timeout = 700, bool readback = false)
+    private string Setting(string name, int timeout = 700, bool readback = false) =>
+        SettingValue(name, Get(name, timeout), readback);
+
+    private static string SettingValue(string name, string reply, bool readback = false)
     {
-        string reply = Get(name, timeout);
         if (name.EndsWith("_name", StringComparison.Ordinal)) return reply;
         string text = reply.Trim();
         if (text is "-" or "?") return "";
@@ -15,7 +17,7 @@ internal sealed partial class Printer
         return text;
     }
 
-    public object Snapshot(UsbDevice? usb, bool extended, JsonElement? expected)
+    public Dictionary<string, object> Snapshot(UsbDevice? usb, bool extended, JsonElement? expected, bool links = false)
     {
         transport.Write([0x10, 4, 1]);
         bool responsive = Collect(1200, oneByte: true).Length != 0;
@@ -26,7 +28,7 @@ internal sealed partial class Printer
             ["serial_no"] = Setting("serial_no", 800)
         };
         bool readOK;
-        try { readOK = ReadWifi(); }
+        try { readOK = ReadWifi(expected == null ? 9000 : 4000); }
         catch (Issue error) when (error.Code == "module") { readOK = false; }
 
         string mac = raw["wifi_mac"] = Setting("wifi_mac");
@@ -38,7 +40,7 @@ internal sealed partial class Printer
 
         List<string> keys = [];
         string Value(string key) => raw.GetValueOrDefault(key, "");
-        if (active != "eth" && (readOK || module || extended))
+        if (active != "eth" && (readOK || (expected == null && module) || extended))
         {
             if (extended || wifiMode == "1")
             {
@@ -53,7 +55,24 @@ internal sealed partial class Printer
         }
         if (extended)
             keys.AddRange(["model", "version", "wifi_version", "eth_dhcp", "eth_ip", "eth_mask", "eth_gateway", "eth_mac"]);
-        foreach (string key in keys) raw[key] = Setting(key);
+        bool emptyCipher = false;
+        foreach (string key in keys)
+        {
+            if (key == "wifi_sta_encry")
+            {
+                Send("getval", key);
+                var packet = ResponsePacket(700);
+                emptyCipher = packet.EmptyValue;
+                raw[key] = SettingValue(key, packet.Text);
+            }
+            else raw[key] = Setting(key);
+        }
+        if ((extended || links) && (expected == null || readOK))
+        {
+            raw["bt_name"] = Setting("bt_name", 250);
+            raw["bt_status"] = Setting("bt_status", 250);
+            if (raw["bt_status"] == "") raw["bt_connected"] = Setting("bt_connected", 250);
+        }
 
         string mode = active == "eth" || !readOK ? "" : wifiMode switch { "1" => "client", "2" => "ap", _ => "" };
         string prefix = mode == "client" ? "wifi_sta_" : "wifi_ap_";
@@ -61,9 +80,10 @@ internal sealed partial class Printer
         Dictionary<string, object> result = new()
         {
             ["raw"] = raw, ["via"] = transport.Description, ["alive"] = true, ["escpos_responsive"] = responsive, ["interface"] = active,
+            ["escpos_serial"] = links && usb != null && mode == "client" && Settings.IPv4(ip) ? EscposSerial() : "",
             ["model"] = usb?.Name ?? Value("model"), ["readOK"] = readOK,
             ["serial"] = raw["serial_no"] != "" ? raw["serial_no"] : usb?.Serial ?? "",
-            ["wifi_module"] = module, ["auth"] = Settings.Auth(Value("wifi_sta_auth")),
+            ["wifi_module"] = module, ["auth"] = Settings.Auth(Value("wifi_sta_auth")), ["cipher_unreported"] = emptyCipher,
             ["wifi_mac"] = Settings.MacAddress(mac) ? mac : "", ["mode"] = mode,
             ["ssid"] = mode != "" ? Value(prefix + "name") : "",
             ["ip"] = mode != "" && Settings.IPv4(ip) ? ip : "",
@@ -88,7 +108,11 @@ internal sealed partial class Printer
             if (field.Value.ValueKind != JsonValueKind.String) throw new Issue("Réglages à contrôler invalides.");
             string name = field.Name;
             string actual = raw.GetValueOrDefault(name, "");
-            if (actual == "" && name == "wifi_sta_encry" && expected.Text("wifi_sta_auth") == "OPEN") continue;
+            // TP85H can answer with a single NUL. Silence, refusal and a
+            // different nonempty cipher are never treated as that response.
+            if (actual == "" && name == "wifi_sta_encry" && expected.Text("wifi_mode") == "1" &&
+                (expected.Text("wifi_sta_auth") == "OPEN" || (result["cipher_unreported"] is true &&
+                 expected.Text("wifi_sta_auth") is "WPAPSK" or "WPA2PSK" && field.Value.GetString() is "AES" or "TKIP"))) continue;
             if (actual == "") missing.Add(name);
             else if (!Settings.Matches(name, field.Value.GetString()!, actual)) different.Add(name);
         }

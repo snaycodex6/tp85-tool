@@ -22,6 +22,8 @@ internal sealed class Simulation : ITransport
     internal Dictionary<string, string> Answers = [];
     internal bool Disconnected, SilentAll;
     internal string Mode = "wifi", DisconnectOn = "";
+    internal string WifiLink = "unknown";
+    internal string EscposId = "TP85HV0001";
     internal HashSet<string> Refuse = [], Ignore = [], Silent = [];
     internal readonly List<string> Writes = [];
     internal readonly Queue<byte[]> Replies = new();
@@ -35,7 +37,8 @@ internal sealed class Simulation : ITransport
         staged = new(Saved);
         Clock = new Timing(() => Time, delay => Time += delay);
         Service = new Service(Devices, _ => this,
-            () => new { devices = new[] { new { name = "TP85H", ip = "192.168.10.82", port = 9100 } } }, Clock, (_, _) => this);
+            () => new { devices = new[] { new { name = "TP85H", ip = "192.168.10.82", port = 9100 } } }, Clock, (_, _) => this,
+            (_, _) => WifiLink);
     }
 
     private IReadOnlyList<UsbDevice> Devices()
@@ -55,6 +58,17 @@ internal sealed class Simulation : ITransport
 
     public void Write(byte[] bytes)
     {
+        if (bytes.SequenceEqual(new byte[] { 0x1d, 0x49, 68 }))
+        {
+            Writes.Add("GS I 68");
+            if (!SilentAll && !Silent.Contains("serial_id"))
+            {
+                Replies.Enqueue([0x5f]);
+                Replies.Enqueue([]);
+                Replies.Enqueue(Encoding.ASCII.GetBytes(EscposId + "\0"));
+            }
+            return;
+        }
         if (bytes.SequenceEqual(new byte[] { 0x10, 4, 1 }))
         {
             Writes.Add("status");
@@ -95,6 +109,14 @@ internal sealed class Simulation : ITransport
     internal void Simulate()
     {
         Mode = "eth";
+        string wifiMode = "";
+        var sharing = new ComputerWifi(
+            () => ActiveWifi.FromConnection(Guid.Empty, "Profil local", "  Boutique  "u8, true, false, 9, 4,
+                _ => wifiMode == "mixed"), _ => Sharing.Sentinel, Devices, _ => this, Clock,
+            () => WindowsWifi.Suggestions([new WindowsWifi.AvailableNetwork {
+                Ssid = "  Boutique  "u8.ToArray(), Length = 12, BssType = 1, BssidCount = 1, Secure = 1,
+                Authentication = 7, Cipher = 4
+            }]));
         while (Console.ReadLine() is { } line)
         {
             using var json = JsonDocument.Parse(line);
@@ -107,17 +129,26 @@ internal sealed class Simulation : ITransport
                 if (request.TryGetProperty("multi", out var multi)) multiple = multi.GetBoolean();
                 Mode = request.Text("mode", Mode);
                 scan = request.Text("scan", scan);
+                wifiMode = request.Text("nativeWifi", wifiMode);
                 if (request.TryGetProperty("ignore", out var ignore)) Ignore = ignore.Deserialize<HashSet<string>>()!;
                 if (request.TryGetProperty("refuse", out var refuse)) Refuse = refuse.Deserialize<HashSet<string>>()!;
                 Saved["wifi_sta_ip"] = request.Text("ip", Saved["wifi_sta_ip"]);
                 Saved["wifi_sta_name"] = request.Text("ssid", Saved["wifi_sta_name"]);
+                if (request.TryGetProperty("client", out var client)) Saved["wifi_mode"] = client.GetBoolean() ? "1" : "2";
+                Saved["wifi_sta_auth"] = request.Text("auth", Saved["wifi_sta_auth"]);
+                WifiLink = request.Text("link", WifiLink);
+                Saved["bt_name"] = request.Text("btName", Saved.GetValueOrDefault("bt_name", ""));
+                Saved["bt_status"] = request.Text("btStatus", Saved.GetValueOrDefault("bt_status", ""));
+                if (request.TryGetProperty("cipher", out var cipher)) Answers["wifi_sta_encry"] = cipher.GetString()!;
                 reply = new(true, new { commands });
             }
             else if (action is "copy" or "writing") reply = new(true, new { });
             else
             {
                 if (action != "detect_usb") commands.Add(action);
-                reply = Service.Run(request);
+                reply = action.StartsWith("computer_wifi_", StringComparison.Ordinal)
+                    ? sharing.Run(request, Time, () => true, (_, _) => true, _ => { })
+                    : Service.Run(request);
                 if (JsonSerializer.SerializeToElement(reply.data).Flag("pending")) { generation++; lost = 1; }
             }
             Console.WriteLine(JsonSerializer.Serialize(reply));

@@ -49,9 +49,23 @@ class Commands(unittest.TestCase):
         self.assertIn("Interface active : wifi", self.out.getvalue())
 
     def test_wifi_timeout(self):
-        self.clock.monotonic.side_effect = [0, 1, 56]
+        self.clock.monotonic.side_effect = [0, 1, 4, 45]
         with self.assertRaisesRegex(SystemExit, "non confirmé"):
             self.switch("wifi", True, success(interface="wifi", readOK=False))
+        self.assertEqual(self.run_action.call_args.kwargs["timeout"], 41)
+
+    def test_verify_silent_worker(self):
+        self.clock.monotonic.side_effect = [0, 39, 42]
+        self.run_action.side_effect = cli.subprocess.TimeoutExpired("lecture", 3)
+        with self.assertRaisesRegex(SystemExit, "non confirmé"):
+            cli.verify({"mode": "usb"}, {"expected": {}, "acknowledged": True})
+        self.run_action.assert_called_once_with({"mode": "usb", "action": "verify", "expected": {}}, timeout=3)
+
+    def test_verify_blank_cipher(self):
+        self.run_action.return_value = success(verified=True, cipher_unreported=True)
+        cli.verify({"mode": "usb"}, {"expected": {"wifi_sta_auth": "WPA2PSK"}, "acknowledged": True})
+        self.assertIn("ne précise pas le chiffrement", self.out.getvalue())
+        self.assertEqual(self.run_action.call_count, 2)
 
     def test_ethernet(self):
         self.switch("eth", True, success(interface="eth", readOK=False, wifi_module=False))

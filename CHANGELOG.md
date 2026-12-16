@@ -1,5 +1,36 @@
 # Journal des versions
 
+## 2.1.1 — 2026-12-16
+
+### Utiliser le Wi-Fi de cet ordinateur
+
+- Sur **macOS et Windows**, si l’imprimante est déjà joignable sur le réseau choisi, l’application le vérifie et propose de conserver la configuration. Aucune clé n’est demandée et aucun réglage n’est renvoyé. **Reconfigurer le Wi-Fi…** permet de remplacer les paramètres volontairement.
+- Sur **macOS**, le bouton ne refuse plus systématiquement un réseau décrit simplement comme « personnel ». TP85 Tool vérifie les modes annoncés par la borne active. Si le Mac ne précise toujours pas la version, la fenêtre demande de confirmer la compatibilité WPA2 avant la transmission.
+- Sur **macOS**, après confirmation, le trousseau système est consulté si la clé manque dans le trousseau utilisateur. Un refus ou une annulation arrête la recherche. Si le système ne fournit pas la clé, la saisie manuelle conserve le réseau sélectionné.
+- Les réseaux mixtes **WPA2/WPA3** peuvent être partagés en WPA2 même si l’ordinateur est connecté en WPA3. Sur Mac, la vérification porte sur le nom exact et l’identifiant de la borne active. Sur **Windows**, le profil personnel doit indiquer explicitement le mode de transition. La demande de clé en clair reste réservée à l’étape qui suit la confirmation.
+- Si WPA3 est indiqué sans compatibilité WPA2 confirmée, la fenêtre reprend le nom du réseau et explique les options disponibles. Elle ne lit pas la clé en clair et ne bascule pas l’imprimante sur le Wi-Fi. Le formulaire reste disponible pour un réseau compatible après vérification de sa sécurité.
+
+### Rechercher et rouvrir les réseaux
+
+- Sur les deux plateformes, la flèche rouvre la liste, même vide. Elle ne déclenche plus de nouvelle recherche. **Relancer la recherche** et **Autre réseau…** permettent de choisir la suite.
+- Les moteurs attendent les lignes de résultats après un accusé de réception, un en-tête ou un premier fragment tardif. Ils reconnaissent plusieurs séparateurs et les libellés qui regroupent sécurité et chiffrement, comme `WPA2-PSK/AES`. Les doublons sont filtrés et les espaces du nom sont conservés.
+- En USB, la recherche commence sur l’ordinateur dès le clic. Le passage à une autre fenêtre pendant le scan ne fait plus perdre les résultats autorisés. Sur Mac, cette liste est limitée au 2,4 GHz. Sur Windows, vérifier que le réseau existe en 2,4 GHz. La recherche ne consulte aucune clé.
+- La recherche depuis l’imprimante reste accessible dans la liste et démarre automatiquement si l’ordinateur ne fournit aucun réseau utilisable. Une recherche infructueuse conserve la dernière liste de cette session. Si aucun résultat n’est disponible, le réseau mémorisé par l’imprimante apparaît avec la mention **Enregistré**.
+
+### État de la connexion et relecture
+
+- À gauche, les deux applications indiquent séparément la liaison USB, l’état Wi-Fi, le nom du réseau, la sécurité, l’IP et les informations Bluetooth disponibles. **Actualiser** relit ces informations. **Tester la connexion Wi-Fi** est accessible sans reconfigurer l’imprimante.
+- Le contrôle compare les numéros de série complets obtenus avec la même commande ESC/POS en USB et sur le port TCP 9100. Il fonctionne sur la TP85H même si la lecture réseau du numéro HPRT reste muette. Le seul fait que le port réponde ne confirme pas l’identité de l’imprimante.
+- La TP85H peut renvoyer une valeur explicitement vide pour **Chiffrement** en WPA2. L’application signale cette limite après deux lectures concordantes des autres réglages. Une absence de réponse ou une valeur différente continue d’empêcher la confirmation.
+- Le compte à rebours limite la relecture à 45 secondes, y compris si une réponse tarde. **Arrêter la vérification** interrompt l’attente après l’envoi. **Vérifier à nouveau** relance uniquement les lectures. Le résultat distingue les réglages relus et la connexion au réseau, même si le DHCP n’a pas encore attribué d’IP.
+
+### Vérifications et limites
+
+- Les tests couvrent les moteurs Swift et C#, la CLI, les réponses TCP fragmentées en boucle locale, les deux interfaces simulées et la reprise de publication. Les parcours de partage vérifient la confirmation, le changement de réseau ou de session USB, l’envoi unique et les deux relectures. La fenêtre WebKit a été contrôlée hors ligne et en lecture seule sur Mac avec une imprimante.
+- Contrôle en lecture seule sur une TP85H connectée au Mac. Le numéro ESC/POS concorde entre l’USB et le Wi-Fi. Ce modèle communique son nom Bluetooth sans préciser si un appareil est connecté. Dans ce cas, l’application affiche **État inconnu**.
+- Les essais de partage, de recherche Wi-Fi et d’écriture utilisent des profils et des imprimantes simulés. Les autorisations de l’ordinateur et la portée radio peuvent limiter ces fonctions. La TP90 physique et l’USB physique sous Windows restent à vérifier. Le WPA3 seul et les réseaux d’entreprise restent incompatibles avec le partage.
+- L’application macOS universelle porte une signature locale sans notarisation Apple. L’exécutable Windows x64 est sans signature Authenticode.
+
 ## 2.1.0 — 2026-12-16
 
 Première diffusion publique de TP85 Tool pour macOS et Windows. Cette version succède à la version Mac 2.0.

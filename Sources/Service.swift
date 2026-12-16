@@ -7,12 +7,14 @@ final class Service {
     private let devices: () throws -> [USBDevice]
     private let open: Open
     private let clock: Timing
+    private let probe: (String, String) -> String
 
     init(clock: Timing = Timing(), devices: @escaping () throws -> [USBDevice] = USBDevice.devices,
-         open: @escaping Open = Service.openTransport) {
+         open: @escaping Open = Service.openTransport, probe: @escaping (String, String) -> String = PrinterLink.probe) {
         self.clock = clock
         self.devices = devices
         self.open = open
+        self.probe = probe
     }
 
     private static func openTransport(_ request: Object, _ usb: USBDevice?) throws -> Transport {
@@ -93,22 +95,40 @@ final class Service {
         let transport = try open(request, usb)
         let p = Printer(transport, clock: clock, log: log)
         try p.drain()
-        // Fail closed on a different printer at the same network address.
-        if usb == nil && !request.text("serial").isEmpty {
-            let serial = try p.get("serial_no").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard serial == request.text("serial") else {
-                throw Issue("Le numéro de série à cette adresse ne correspond pas à l’imprimante choisie.", "changed")
+        let expectedSerial = request.text("serial")
+        let mismatch = Issue("Le numéro de série à cette adresse ne correspond pas à l’imprimante choisie.", "changed")
+        // The printer's ESC/POS ID can differ from its HPRT serial. Compare
+        // like with like, never a prefix, and only for this read-only test.
+        if action == "identify" {
+            let id = request.text("escpos_serial")
+            guard usb == nil, !id.isEmpty || !expectedSerial.isEmpty else { throw Issue("Numéro de série manquant.") }
+            if !id.isEmpty {
+                let actual = try p.escposSerial()
+                if !actual.isEmpty {
+                    guard actual == id else { throw mismatch }
+                    return ["matched": true, "via": "escpos"]
+                }
             }
+        }
+        if usb == nil && !expectedSerial.isEmpty {
+            let serial = try p.get("serial_no").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !serial.isEmpty && serial != expectedSerial { throw mismatch }
+            if serial.isEmpty && action != "identify" { throw Issue("Le numéro de série réseau est indisponible.", "changed") }
+            if action == "identify" && !serial.isEmpty { return ["matched": true, "via": "serial"] }
         }
         switch action {
         case "identify":
-            guard usb == nil, !request.text("serial").isEmpty else { throw Issue("Numéro de série manquant.") }
-            return ["matched": true]
+            throw Issue("L’adresse de l’imprimante répond sur le port d’impression, sans transmettre de numéro de série.", "unverified")
         case "status", "info", "verify":
-            var info = try p.snapshot(usb: usb, extended: action == "info")
+            let links = request["links"] as? Bool == true
+            var info = try p.snapshot(usb: usb, extended: action == "info", verifying: action == "verify", links: links)
             if action == "verify" {
                 let proof = try Printer.verify(info, expected: request["expected"] as? [String: String] ?? [:])
                 info.merge(proof) { _, value in value }
+            }
+            if links, usb != nil, info.text("mode") == "client", PrinterLink.local(info.text("ip")),
+               action != "verify" || info["verified"] as? Bool == true {
+                info["wifi_link"] = probe(info.text("ip"), info.text("escpos_serial"))
             }
             return info
         case "scan": return ["networks": try p.scan()]

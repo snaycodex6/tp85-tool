@@ -8,10 +8,10 @@ internal sealed class TcpTransport : ITransport
     private readonly Socket socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
     public string Description { get; }
 
-    public TcpTransport(string ip, int port)
+    public TcpTransport(string ip, int port, int connectTimeout = 3500)
     {
         Description = $"{ip}:{port}";
-        using var timeout = new CancellationTokenSource(3500);
+        using var timeout = new CancellationTokenSource(connectTimeout);
         try
         {
             socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(ip), port), timeout.Token).GetAwaiter().GetResult();
@@ -55,4 +55,32 @@ internal sealed class TcpTransport : ITransport
     }
 
     public void Dispose() => socket.Dispose();
+}
+
+internal static class PrinterLink
+{
+    internal static bool Local(string ip)
+    {
+        if (!Settings.IPv4(ip)) return false;
+        var bytes = IPAddress.Parse(ip).GetAddressBytes();
+        return bytes[0] == 10 || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) ||
+            (bytes[0] == 192 && bytes[1] == 168);
+    }
+
+    internal static string Probe(string ip, string expectedId)
+    {
+        if (!Local(ip)) return "unknown";
+        try
+        {
+            using var link = new TcpTransport(ip, 9100, 2000);
+            if (expectedId == "") return "reachable";
+            var printer = new Printer(link, Timing.SystemClock, _ => { });
+            string actual;
+            try { actual = printer.EscposSerial(); }
+            catch (Issue) { return "reachable"; }
+            if (actual == "") return "reachable";
+            return actual == expectedId ? "connected" : "different";
+        }
+        catch (Issue) { return "unreachable"; }
+    }
 }

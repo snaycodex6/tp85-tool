@@ -4,12 +4,12 @@ Connectez une imprimante ticket OXHOO TP85 / TP90 au Wi-Fi de votre ordinateur p
 
 ## Télécharger et installer
 
-**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.1.0-macos/TP85-Tool-2.1.0-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.1.0-windows/TP85-Tool-2.1.0-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
+**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.1.1-macos/TP85-Tool-2.1.1-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.1.1-windows/TP85-Tool-2.1.1-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
 
 | Système | Version et empreinte SHA-256 | Installation |
 | --- | --- | --- |
-| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.1.0 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.1.0-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
-| Windows 10 ou 11, x64 | [2.1.0 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.1.0-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
+| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.1.1 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.1.1-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
+| Windows 10 ou 11, x64 | [2.1.1 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.1.1-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
 
 Sur chaque page de téléchargement, choisir l’archive ZIP dont le nom commence par `TP85-Tool-`. Les liens **Source code** contiennent uniquement les sources. L’application fonctionne sans Python ni outils de compilation.
 
@@ -20,12 +20,16 @@ La signature macOS est locale, sans notarisation Apple. Le binaire Windows est s
 1. Connecter le Mac ou le PC au Wi-Fi que l’imprimante doit rejoindre. Le réseau doit être disponible en **2,4 GHz**. Un ordinateur connecté en 5 GHz peut utiliser ce parcours si le même réseau existe aussi en 2,4 GHz.
 2. Brancher l’imprimante allumée en USB et attendre **Connectée en USB**. Si plusieurs imprimantes sont présentes, choisir celle à configurer.
 3. Cliquer sur **Utiliser le Wi-Fi de cet ordinateur**. Le système peut demander une autorisation de localisation pour identifier le réseau actif. L’application ne relève aucune coordonnée. Si Ethernet est actif, confirmer le passage au Wi-Fi. Cette bascule redémarre l’imprimante et reste en vigueur même si le partage est ensuite annulé. Après le redémarrage, l’application vérifie à nouveau le réseau avant de proposer le partage.
-4. Vérifier le réseau et l’imprimante dans la fenêtre de confirmation de TP85 Tool. Confirmer le partage dans les 45 secondes et, sur Mac, autoriser si nécessaire la lecture dans le trousseau. L’imprimante demande sa propre adresse IP au routeur par DHCP.
+4. Si l’imprimante est déjà joignable sur ce réseau, la fenêtre le signale sans demander le mot de passe. Sinon, vérifier le réseau et l’imprimante dans la fenêtre de confirmation. Confirmer le partage dans les 45 secondes et, sur Mac, autoriser si nécessaire la lecture dans le trousseau. L’imprimante demande sa propre adresse IP au routeur par DHCP.
 5. Garder le câble branché pendant les deux relectures. Si l’application a pu lire l’adresse IP et le numéro de série, cliquer sur **Tester la connexion** pour vérifier qu’il s’agit de la même imprimante.
+
+**Si l’ordinateur utilise WPA3**, le partage en WPA2 est possible sur un réseau mixte WPA2/WPA3. TP85 Tool vérifie les modes annoncés par la borne active sur Mac ou le [mode de transition du profil Windows](https://learn.microsoft.com/windows/win32/nativewifi/wpa3-personal-transition-profile-sample) sur PC. Si le Mac indique uniquement « personnel », confirmer **Transmettre en WPA2** seulement si le réseau accepte WPA2 en 2,4 GHz.
+
+Si l’application ne peut pas confirmer la compatibilité avec WPA2, elle peut reprendre le nom du réseau et laisser le champ du mot de passe vide. Vérifier la sécurité avant de le saisir. **Un réseau exclusivement WPA3 ne convient pas à l’imprimante.** Choisir dans ce cas un autre réseau 2,4 GHz compatible.
 
 Le bouton est réservé à la connexion USB dans l’application. Si le système ne permet pas d’identifier le branchement USB en cours, le bouton reste masqué et la saisie manuelle reste disponible. Le partage utilise uniquement le réseau actif au moment de la confirmation. Sa clé reste dans le moteur natif pendant le transfert vers l’imprimante. Elle ne passe ni dans la page Web embarquée, ni dans les journaux, ni par la ligne de commande. Si le réseau ou la sélection USB change avant l’écriture, recommencer la procédure.
 
-Sur Mac, la fonction utilise [Core WLAN](https://developer.apple.com/documentation/corewlan) et le trousseau de l’utilisateur. [macOS peut exiger l’autorisation de localisation](https://developer.apple.com/forums/thread/732431). Sur PC, [Windows peut limiter l’accès au réseau actif](https://learn.microsoft.com/windows/win32/nativewifi/wi-fi-access-location-changes) et [réserver l’accès à la clé à certains comptes](https://learn.microsoft.com/windows/win32/api/wlanapi/nf-wlanapi-wlangetprofile). Si seule la clé est indisponible, l’application préremplit le nom du réseau et sa sécurité. Vous pouvez alors coller le mot de passe dans le champ prévu et confirmer l’enregistrement.
+Sur Mac, la fonction utilise [Core WLAN](https://developer.apple.com/documentation/corewlan). Après confirmation, elle consulte le trousseau utilisateur, puis le trousseau système si la clé y manque. Un refus ou une annulation arrête la recherche. [macOS peut exiger l’autorisation de localisation](https://developer.apple.com/forums/thread/732431). Sur PC, [Windows peut limiter l’accès au réseau actif](https://learn.microsoft.com/windows/win32/nativewifi/wi-fi-access-location-changes) et [réserver l’accès à la clé à certains comptes](https://learn.microsoft.com/windows/win32/api/wlanapi/nf-wlanapi-wlangetprofile). Si seule la clé est indisponible, l’application préremplit le nom du réseau et sa sécurité. Vous pouvez alors coller le mot de passe dans le champ prévu et confirmer l’enregistrement.
 
 ![Connexion USB et partage du Wi-Fi avec une imprimante simulée](Apercu.png)
 
@@ -39,12 +43,24 @@ Sur Mac, la fonction utilise [Core WLAN](https://developer.apple.com/documentati
 
 On peut aussi saisir le réseau et le mot de passe dès l’écran initial. Si nécessaire, **Activer et enregistrer** enchaîne la bascule et l’écriture après confirmation.
 
+### Si la liste des réseaux est vide
+
+La flèche du champ **Réseau Wi-Fi** ouvre le dernier résultat, même vide. Cliquer sur **Rechercher** ou **Relancer la recherche** pour actualiser cette liste. Une recherche vide conserve le dernier résultat utilisable de la session USB. En l’absence de résultat, **Enregistré** désigne le réseau mémorisé par l’imprimante. Sa présence dans la liste ne garantit pas sa disponibilité.
+
+En USB, la fenêtre consulte d’abord les réseaux visibles par l’ordinateur. Le système peut demander l’autorisation de localisation. Sur Mac, cette liste se limite au 2,4 GHz. Sur Windows, vérifier la bande utilisée. La fenêtre indique la provenance de la liste. Cette recherche ne lit aucun mot de passe.
+
+Si l’ordinateur ne fournit aucun réseau utilisable, la recherche démarre sur l’imprimante. **Rechercher depuis l’imprimante** permet aussi de vérifier les réseaux proches de celle-ci. Le module peut prendre jusqu’à 16 secondes pour envoyer la liste.
+
+Si le réseau reste absent, choisir **Autre réseau…** et saisir son nom exact, y compris les espaces. Pour réutiliser la clé enregistrée du Wi-Fi actif, passer par **Utiliser le Wi-Fi de cet ordinateur**.
+
 ## Comprendre le résultat
 
 - **Connectée en USB** confirme la communication avec l’imprimante. L’interface indiquée à gauche peut encore être Ethernet.
-- **Réglages enregistrés** signifie que l’imprimante a accepté la mise à jour et que deux lectures concordent avec les paramètres demandés. Le mot de passe est transmis à l’imprimante sans être relu ni conservé par l’application. Un réseau peut refuser une clé pourtant enregistrée.
+- Le panneau de gauche affiche les informations de l’imprimante au dernier contrôle. Cliquer sur **Actualiser** pour relire le réseau, l’IP et l’état Bluetooth. Le nom Bluetooth seul ne permet pas de confirmer une connexion. **État inconnu** indique que le module ne précise pas cet état.
+- En USB, le contrôle Wi-Fi automatique contacte uniquement l’IP privée indiquée par l’imprimante sur le port TCP 9100. **Connectée** confirme que le numéro de série ESC/POS correspond. **Port joignable** indique qu’une réponse réseau a été obtenue sans identification. **Tester la connexion Wi-Fi** relance le contrôle et peut aussi comparer les numéros HPRT. Aucun ticket n’est imprimé.
+- **Réglages enregistrés** signifie que l’imprimante a accepté la mise à jour et que deux lectures des paramètres disponibles concordent. Sur certains modules, **Chiffrement** renvoie une valeur vide même en WPA2. La fenêtre précise alors que le chiffrement n’a pas pu être relu. Le mot de passe est transmis sans être relu ni conservé par l’application. Un réseau peut refuser une clé pourtant enregistrée.
 - **Imprimante joignable** confirme que l’ordinateur a retrouvé la même imprimante sur le réseau. Pour contrôler la persistance après une coupure, redémarrer l’imprimante, la laisser reliée en USB et utiliser **Actualiser**. Le nom du réseau doit réapparaître. Le champ du mot de passe reste vide.
-- **Enregistrement à vérifier** ou **Confirmation partielle** invite à relire les réglages. Si aucune adresse n’apparaît après le démarrage, vérifier le mot de passe, le réseau 2,4 GHz et le DHCP. Une IP fixe affichée ne suffit pas à prouver la connexion.
+- **Enregistrement à vérifier** ou **Confirmation partielle** invite à relire les réglages. La relecture initiale dure au maximum 45 secondes et peut être arrêtée. **Vérifier à nouveau** relit les paramètres pendant 14 secondes au plus sans renvoyer la clé. Si aucune adresse n’apparaît après le démarrage, vérifier le réseau 2,4 GHz et le DHCP. Une IP fixe affichée ne suffit pas à prouver la connexion.
 
 Dans **Outils**, le menu **Interface et réinitialisation** permet de réactiver Ethernet. La commande **Réinitialiser le Wi-Fi** efface les paramètres sans fil. Pour cette commande et la page de configuration, un message « sans confirmation » signifie qu’aucun accusé de réception n’est arrivé. Vérifier le résultat avant de recommencer. Les commandes de dépannage sont réservées aux paramètres connus de l’imprimante. Le journal de session omet les valeurs échangées.
 
@@ -54,7 +70,7 @@ Le [fabricant OXHOO](https://oxhoo.com/imprimantes-tickets-caisse/tp85h/) distin
 
 Le partage automatique accepte les réseaux ouverts ou personnels WPA et WPA2. Le protocole de cet utilitaire accepte des noms de réseau de 1 à 32 caractères ASCII imprimables, sans guillemet double. Pour WPA et WPA2, utiliser 8 à 63 caractères de ce même jeu ou 64 chiffres hexadécimaux. Les réseaux WPA3 seuls et les réseaux d’entreprise ne figurent pas dans les modes proposés. Privilégier l’USB pour les secrets, car le protocole d’impression TCP ne chiffre pas les réglages.
 
-La lecture par USB de la TP85H `20d1:7009` a été contrôlée sur Mac lors du développement initial. La TP90 physique et l’USB avec une imprimante physique sous Windows restent à vérifier. Les tests d’écriture et de redémarrage utilisent un simulateur.
+Sur Mac, la lecture USB et la comparaison des numéros de série ESC/POS en USB et par Wi-Fi ont été contrôlées sur une TP85H. La TP90 physique et l’USB avec une imprimante physique sous Windows restent à vérifier. Les essais de partage, d’écriture et de redémarrage utilisent un simulateur.
 
 Sous Windows, le mode USB nécessite une interface d’impression bidirectionnelle exposée par [le pilote d’impression USB de Microsoft](https://learn.microsoft.com/windows-hardware/drivers/print/usb-printing). Si la connexion échoue, vérifier le branchement, terminer les impressions et fermer les autres utilitaires. Si l’imprimante est déjà sur le réseau, choisir **Réseau** et saisir son IPv4 et son port (9100 par défaut).
 

@@ -52,8 +52,8 @@ def parser():
     return cli
 
 
-def call(body):
-    reply = run_action(body)
+def call(body, *, timeout=None):
+    reply = run_action(body) if timeout is None else run_action(body, timeout=timeout)
     if body.get("verbose") and reply.get("log"):
         log = reply["log"]
         if not reply["ok"]:
@@ -72,21 +72,29 @@ def call(body):
 
 def verify(connection, receipt):
     print("Envoi effectué. Vérification sur l’imprimante…", flush=True)
-    end = time.monotonic() + 55
+    end = time.monotonic() + 45
     consecutive = 0
-    while time.monotonic() < end:
+    while True:
+        remaining = end - time.monotonic()
+        if remaining <= 3:
+            break
         time.sleep(3)
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
         try:
             if "expected" in receipt:
-                data = call(dict(connection, action="verify", expected=receipt["expected"]))
+                data = call(dict(connection, action="verify", expected=receipt["expected"]), timeout=remaining)
                 consecutive = consecutive + 1 if data.get("verified") else 0
                 if consecutive >= 2:
+                    if data.get("cipher_unreported") and receipt["expected"].get("wifi_sta_auth") in ("WPAPSK", "WPA2PSK"):
+                        print("Le module ne précise pas le chiffrement.")
                     if not receipt["acknowledged"]:
                         sys.exit("Paramètres relus, mais l’enregistrement final n’a pas été confirmé.")
                     print("Réglages enregistrés et relus. Adresse indiquée :", data.get("ip") or "non attribuée")
                     return
             else:
-                data = call(dict(connection, action="status"))
+                data = call(dict(connection, action="status"), timeout=remaining)
                 target = receipt["interface"]
                 # readOK concerne la lecture du module Wi-Fi, indisponible en Ethernet.
                 if data.get("interface") == target and (
@@ -94,6 +102,8 @@ def verify(connection, receipt):
                 ):
                     print("Interface active :", data["interface"])
                     return
+        except subprocess.TimeoutExpired:
+            break
         except RuntimeError as error:
             consecutive = 0
             if connection.get("verbose"):

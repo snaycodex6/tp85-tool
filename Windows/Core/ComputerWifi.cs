@@ -5,12 +5,17 @@ namespace TP85;
 
 // Profile and adapter identity never go to the page. Only the current connection
 // obtained from Windows can be passed to the password reader.
-internal sealed record ActiveWifi(Guid Adapter, string Profile, string Ssid, string Auth, string Cipher)
+internal sealed record ActiveWifi(Guid Adapter, string Profile, string Ssid, string Auth, string Cipher, bool Transition = false)
 {
     internal object Preview => new { ssid = Ssid, auth = Auth, encry = Cipher };
 
+    internal sealed class Manual(string ssid) : Exception
+    {
+        internal object Suggestion => new { ssid, manual = "Windows indique WPA3. L’imprimante ne prend pas en charge le WPA3 seul. Si ce réseau accepte aussi WPA2 personnel en 2,4 GHz, saisissez son mot de passe. Sinon, choisissez un autre réseau." };
+    }
+
     internal static ActiveWifi FromConnection(Guid adapter, string profile, ReadOnlySpan<byte> ssid,
-        bool secured, bool enterprise, int authentication, int cipher)
+        bool secured, bool enterprise, int authentication, int cipher, Func<ActiveWifi, bool>? checkTransition = null)
     {
         if (ssid.Length is < 1 or > 32 || ssid.ContainsAnyExceptInRange((byte)32, (byte)126) ||
             ssid.Contains((byte)'"') || ssid.Trim((byte)' ').IsEmpty)
@@ -22,6 +27,12 @@ internal sealed record ActiveWifi(Guid Adapter, string Profile, string Ssid, str
             return new(adapter, profile, name, "OPEN", "NONE");
         if (!enterprise && secured && authentication is 4 or 7 && cipher is 2 or 4)
             return new(adapter, profile, name, authentication == 4 ? "WPAPSK" : "WPA2PSK", cipher == 2 ? "TKIP" : "AES");
+        if (!enterprise && secured && authentication == 9 && cipher == 4 && checkTransition != null)
+        {
+            var candidate = new ActiveWifi(adapter, profile, name, "WPA2PSK", "AES", Transition: true);
+            if (profile.Length != 0 && checkTransition(candidate)) return candidate;
+            throw new Manual(name);
+        }
         throw new Issue("Choisissez un réseau ouvert ou WPA/WPA2 personnel compatible avec l’imprimante.", "computer_wifi");
     }
 }
@@ -43,7 +54,7 @@ internal sealed class LocalDocument(ulong navigationId, bool offline, Func<Compu
 // One instance per local document. Calls run serially on the printer worker.
 // A switch that reattaches the printer requires a fresh preview.
 internal sealed class ComputerWifi(Func<ActiveWifi> active, Func<ActiveWifi, string> readKey,
-    Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDevice, ITransport> open, Timing clock)
+    Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDevice, ITransport> open, Timing clock, Func<object> nearby)
 {
     private (ActiveWifi Network, UsbDevice Device)? preview;
 
@@ -69,7 +80,8 @@ internal sealed class ComputerWifi(Func<ActiveWifi> active, Func<ActiveWifi, str
             }
             CheckWindow(45000);
             bool apply = request.Text("action") == "computer_wifi_apply";
-            if (!apply && request.Text("action") != "computer_wifi_preview") throw Cancelled();
+            bool list = request.Text("action") == "computer_wifi_networks";
+            if (!apply && !list && request.Text("action") != "computer_wifi_preview") throw Cancelled();
             HashSet<string> allowed = ["action", "mode", "usb_id", "session", "verbose"];
             if (apply) allowed.UnionWith(["ssid", "auth", "encry"]);
             foreach (var field in request.EnumerateObject())
@@ -86,9 +98,22 @@ internal sealed class ComputerWifi(Func<ActiveWifi> active, Func<ActiveWifi, str
                 return matches[0];
             }
             var usb = Selected();
+            if (list)
+            {
+                var networks = nearby();
+                CheckWindow(45000);
+                if (!SameAttachment(usb, Selected())) throw Changed();
+                return new(true, networks);
+            }
             if (!apply)
             {
-                var network = active();
+                ActiveWifi network;
+                try { network = active(); }
+                catch (ActiveWifi.Manual manual)
+                {
+                    CheckWindow(45000);
+                    return new(true, manual.Suggestion);
+                }
                 CheckWindow(45000);
                 preview = (network, usb);
                 return new(true, network.Preview);
@@ -100,7 +125,8 @@ internal sealed class ComputerWifi(Func<ActiveWifi> active, Func<ActiveWifi, str
             void Recheck(long limit)
             {
                 CheckWindow(limit);
-                if (active() != wifi) throw NetworkChanged();
+                try { if (active() != wifi) throw NetworkChanged(); }
+                catch (ActiveWifi.Manual) { throw NetworkChanged(); }
                 var current = Selected();
                 if (!SameAttachment(usb, current) || current.Serial != usb.Serial ||
                     current.Name != usb.Name || current.Pair != usb.Pair) throw Changed();

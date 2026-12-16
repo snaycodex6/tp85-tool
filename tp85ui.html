@@ -25,10 +25,15 @@
       <div id="link" role="status"><span class="dot"></span><span id="link-text">Détection en cours…</span></div>
       <div id="device-info">
         <dl id="facts">
-          <div><dt>Nº de série</dt><dd id="serial">—</dd></div>
-          <div><dt>Interface</dt><dd id="active-interface">—</dd></div>
+          <div class="connection-state"><dt><span class="dot"></span>Wi-Fi</dt><dd id="wifi-state">—</dd></div>
+          <div id="ssid-line" hidden><dt id="ssid-label">Réseau</dt><dd id="wifi-name"></dd></div>
           <div id="ip-line"><dt id="ip-label">IP Wi-Fi</dt><dd><button id="copy-ip" class="plain" title="Copier l’adresse IP" disabled>—</button></dd></div>
+          <div class="connection-state"><dt><span class="dot"></span>Bluetooth</dt><dd id="bt-state">—</dd></div>
+          <div id="bt-line" hidden><dt>Nom Bluetooth</dt><dd id="bt-name"></dd></div>
+          <div><dt id="interface-label">Interface</dt><dd id="active-interface">—</dd></div>
+          <div><dt>Nº de série</dt><dd id="serial">—</dd></div>
         </dl>
+        <button id="test-link" class="plain" data-connected hidden>Tester la connexion Wi-Fi</button>
         <p id="device-hint" hidden></p>
       </div>
       <div class="device-actions">
@@ -177,6 +182,7 @@
           <h1 id="progress-title"></h1>
           <p id="progress-help"></p>
           <p class="elapsed" id="progress-elapsed"></p>
+          <button type="button" class="quiet" id="stop-verification" hidden>Arrêter la vérification</button>
         </section>
         <section id="done-view" hidden aria-live="polite">
           <div class="big-icon" id="done-icon"><i data-icon="check"></i></div>
@@ -184,6 +190,7 @@
           <p id="done-text"></p>
           <div class="tool-row">
             <button id="check-network" hidden>Tester la connexion</button>
+            <button id="replace-wifi" hidden>Reconfigurer le Wi-Fi…</button>
             <button id="verify" class="primary">Vérifier à nouveau</button>
             <button id="back">Retour aux réglages</button>
           </div>

@@ -126,6 +126,47 @@ Test("Enregistrement, relecture et confidentialité", m =>
     Check(!m.Writes.Contains("getval \"wifi_sta_password\""));
     Check(m.Writes.Count(w => w == "do \"wifi_update_params\"") == 1);
 });
+Test("TP85H, chiffrement WPA2 explicitement vide, refusé ou différent", m =>
+{
+    var receipt = Call(m, "wifi");
+    var proof = new { expected = receipt.GetProperty("expected"), links = true };
+    m.Saved["wifi_sta_encry"] = "";
+    m.Saved["wifi_sta_ip"] = "192.168.10.81";
+    m.Saved["bt_name"] = "Caisse";
+    m.WifiLink = "connected";
+    var result = Call(m, "verify", proof);
+    Check(result.Flag("verified") && result.Flag("cipher_unreported") && result.Text("wifi_link") == "connected");
+    Check(result.GetProperty("raw").Text("bt_name") == "Caisse");
+    foreach (string value in new[] { "ERROR", "TKIP", "-", "FAIL" })
+    {
+        m.Saved["wifi_sta_encry"] = value;
+        var bad = Call(m, "verify", proof);
+        Check(!bad.Flag("verified") && !bad.Flag("cipher_unreported"));
+    }
+    Check(m.Writes.Count(s => s == "do \"wifi_update_params\"") == 1);
+});
+Test("Identité réseau, numéros ESC/POS indépendants du numéro HPRT", m =>
+{
+    m.Saved["wifi_mode"] = "1";
+    m.Saved["wifi_sta_ip"] = "192.168.10.81";
+    var usb = Call(m, "status", new { links = true });
+    Check(usb.Text("escpos_serial") == m.EscposId && usb.Text("serial") != m.EscposId);
+    var target = new { mode = "net", ip = "192.168.10.81", serial = m.Saved["serial_no"], escpos_serial = usb.Text("escpos_serial") };
+    m.Answers["serial_no"] = "";
+    Check(Call(m, "identify", target).Text("via") == "escpos");
+    Call(m, "wifi", target, "changed");
+    m.EscposId += "0";
+    Call(m, "identify", target, "changed");
+    m.Silent.Add("serial_id");
+    Call(m, "identify", target, "unverified");
+    m.Answers["serial_no"] = target.serial;
+    Check(Call(m, "identify", target).Text("via") == "serial");
+    m.Answers["serial_no"] = "Autre";
+    Call(m, "identify", target, "changed");
+    Check(!m.Writes.Any(s => s.StartsWith("setval", StringComparison.Ordinal)));
+    Check(new[] { target.ip, "10.1.1.5", "172.16.0.10", "172.31.12.3" }.All(PrinterLink.Local));
+    Check(!new[] { "127.0.0.1", "172.32.0.10", "1.1.1.1", "10.0.0.1\n" }.Any(PrinterLink.Local));
+});
 Test("Ancien SSID, lecture manquante ou retour Ethernet sans validation", m =>
 {
     var receipt = Call(m, "wifi");
@@ -385,7 +426,7 @@ Test("Une seule page locale active avant la fin du chargement", _ =>
 });
 Test("Partage réservé à la fenêtre et à une session USB exacte", m =>
 {
-    foreach (string action in new[] { "computer_wifi_preview", "computer_wifi_apply" })
+    foreach (string action in new[] { "computer_wifi_preview", "computer_wifi_apply", "computer_wifi_networks" })
         Call(m, action, error: "invalid");
     var s = new Sharing();
     s.Call(false, "changed", new { mode = "net" });
@@ -394,6 +435,76 @@ Test("Partage réservé à la fenêtre et à une session USB exacte", m =>
     s.Call(false, "cancelled", new { ip = "127.0.0.1" });
     s.Call(true, "changed");
     Check(s.Queries == 0 && s.Reads == 0 && m.Writes.Count == 0);
+});
+Test("Recherche Windows sans profil ni clé, limitée à la fenêtre et au branchement initial", _ =>
+{
+    var s = new Sharing();
+    s.Call(false);
+    s.Call(false, "cancelled", new { action = "computer_wifi_networks", ssid = "Interdit" });
+    s.Call(false, "changed", new { action = "computer_wifi_networks", session = "autre" });
+    var rows = s.Call(false, extra: new { action = "computer_wifi_networks" }).GetProperty("networks");
+    Check(rows[0].Text("ssid") == "Local");
+    s.Call(true, "changed");
+    Check(s.Scans == 1 && s.Queries == 1 && s.Reads == 0 && s.Prompts == 0 && s.Opens == 0);
+});
+Test("Liste Windows simulée : réseaux visibles, dédoublonnés et compatibles", _ =>
+{
+    Check(System.Runtime.InteropServices.Marshal.SizeOf<WindowsWifi.AvailableNetwork>() == 628);
+    WindowsWifi.AvailableNetwork Entry(string name, int auth, int cipher, int quality = 20)
+    {
+        var ssid = System.Text.Encoding.UTF8.GetBytes(name);
+        return new WindowsWifi.AvailableNetwork {
+            Profile = "Profil privé", Length = (uint)ssid.Length, Ssid = ssid, BssType = 1, BssidCount = 1,
+            Quality = quality, Secure = auth == 1 ? 0 : 1, Authentication = auth, Cipher = cipher
+        };
+    }
+    var result = JsonSerializer.SerializeToElement(WindowsWifi.Suggestions([
+        Entry("Libre", 1, 0), Entry(" Cafe ", 7, 4, 90), Entry(" Cafe ", 7, 4, 80),
+        Entry("WPA3", 9, 4), Entry("Entreprise", 6, 4), Entry("", 7, 4), Entry("Café", 7, 4),
+        Entry("Absent", 7, 4) with { BssidCount = 0 }, Entry("Ad hoc", 1, 0) with { BssType = 2 }
+    ]));
+    var rows = result.GetProperty("networks");
+    Check(rows.GetArrayLength() == 2 && rows[0].Text("ssid") == " Cafe " && rows[0].Text("security") == "WPA2PSK");
+    Check(rows[1].Text("security") == "OPEN" && !result.ToString().Contains("Profil"));
+});
+Test("Profil WPA3 personnel Windows avec transition WPA2 explicite, puis validation et envoi", _ =>
+{
+    const string mode = """<transitionMode xmlns="http://www.microsoft.com/networking/WLAN/profile/v4">true</transitionMode>""";
+    string xml = Sharing.ProfileXml("<protected>false</protected>", Sharing.Personal.Profile, "204361666520")
+        .Replace("WPA2PSK", "WPA3SAE").Replace("</authEncryption>", mode + "</authEncryption>");
+    string Parse(string value, ActiveWifi network, bool key = true) =>
+        WindowsWifi.ParseKey(System.Text.Encoding.Unicode.GetBytes(value), network, key);
+    var wifi = ActiveWifi.FromConnection(Guid.Empty, Sharing.Personal.Profile, " Cafe "u8, true, false, 9, 4, candidate =>
+        Parse(xml.Replace("<protected>false", "<protected>true"), candidate, false) == "");
+    Check(wifi.Transition && wifi.Auth == "WPA2PSK" && wifi.Cipher == "AES" && Parse(xml, wifi) == Sharing.Sentinel);
+    var s = new Sharing { Network = wifi, OnRead = () => Parse(xml, wifi) };
+    Check(s.Call(false).Text("auth") == "WPA2PSK" && s.Reads == 0);
+    Check(s.Call(true).Flag("pending") && s.Prompts == 1 && s.Reads == 1);
+    Check(s.Printer.Saved["wifi_sta_auth"] == "WPA2PSK" && s.Printer.Saved["wifi_sta_encry"] == "AES");
+    foreach (string invalid in new[] { xml.Replace(mode, ""), xml.Replace(mode, mode + mode),
+        xml.Replace(mode, mode.Replace("true", "false")), xml.Replace("/v4", "/v1"),
+        xml.Replace("WPA3SAE", "WPA2PSK"), xml.Replace("AES", "TKIP"),
+        xml.Replace("<useOneX>false", "<useOneX>true"), xml.Replace("204361666520", "00") })
+    {
+        foreach (bool key in new[] { false, true })
+        {
+            try { Parse(invalid, wifi, key); throw new Exception("Transition non confirmée acceptée."); }
+            catch (Issue error) when (error.Code == "wifi_key") { }
+        }
+    }
+    try { Parse(xml.Replace("<protected>false", "<protected>true"), wifi); throw new Exception("Clé chiffrée acceptée."); }
+    catch (Issue error) when (error.Code == "wifi_key") { }
+});
+Test("WPA3 seul : suggestion sans profil réutilisable ni transmission", _ =>
+{
+    var s = new Sharing();
+    s.Call(false);
+    s.OnQuery = () => ActiveWifi.FromConnection(Guid.Empty, Sharing.Personal.Profile, " Cafe "u8, true, false, 9, 4, _ => false);
+    var suggestion = s.Call(false);
+    Check(suggestion.Text("ssid") == " Cafe " && suggestion.Text("manual").Contains("WPA3") &&
+        !suggestion.TryGetProperty("auth", out var _));
+    s.Call(true, "changed");
+    Check(s.Prompts == 0 && s.Reads == 0 && s.Opens == 0 && s.Printer.Writes.Count == 0);
 });
 Test("Un aperçu Wi-Fi ne survit pas au remplacement du branchement USB", _ =>
 {

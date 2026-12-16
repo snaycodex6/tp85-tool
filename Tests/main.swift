@@ -1,4 +1,5 @@
 import Foundation
+import CoreWLAN
 
 // No USB or LAN access. A deterministic TP85H simulation reproduces the empty
 // packets and fragment boundaries measured on the Mac.
@@ -43,7 +44,9 @@ final class Mock: Transport {
     var scan = "1\tCafe\tWPA2-PSK\tAES\t-41\r\n2\tCafe\tWPA2PSK\tAES\r3\tLibre\tOPEN\t-77\n4\t\tWEP\r\n"
     var timing: Timing { Timing(now: { self.time }, sleep: { self.time += $0 }) }
     var printer: Printer { Printer(self, clock: timing) }
-    var service: Service { Service(clock: timing, devices: { [device] }, open: { _, _ in self }) }
+    var wifiLink = "unknown", escposID = "TP85HV0001"
+    var service: Service { Service(clock: timing, devices: { [device] }, open: { _, _ in self },
+                                   probe: { _, _ in self.wifiLink }) }
 
     func read(milliseconds: Int) throws -> [UInt8] {
         if disconnected { throw Issue("Débranchée", "absent") }
@@ -51,6 +54,13 @@ final class Mock: Transport {
         return replies.isEmpty ? [] : replies.removeFirst()
     }
     func write(_ bytes: [UInt8]) throws {
+        if bytes == [0x1d, 0x49, 68] {
+            writes.append("GS I 68")
+            if !allSilent && !silent.contains("serial_id") {
+                replies += [[0x5f], [], Array(escposID.utf8) + [0]]
+            }
+            return
+        }
         if bytes == [0x10, 4, 1] {
             writes.append("status")
             if !allSilent && !silent.contains("status") { replies += [[], [], [0x16]] }
@@ -113,7 +123,16 @@ func simulate() throws {
             USBDevice(vendor: d.vendor, product: d.product, address: d.address,
                       model: d.model, serial: d.serial, location: d.location, session: generation)
         } : []
-    }, open: { _, _ in mock })
+    }, open: { _, _ in mock }, probe: { _, _ in mock.wifiLink })
+    let bytes = Data("  Boutique  ".utf8), bssid = "02:00:00:00:00:10"
+    var wifiMode = ""
+    let radio = WiFiRadio(bytes: bytes, bssid: bssid, security: [.wpa3Transition], band2GHz: true)
+    let sharing = ComputerWiFi(current: { _ in
+        try ActiveWiFi(bytes: bytes, security: .wpa3Personal, interface: "simulation", bssid: bssid,
+                       radios: wifiMode == "mixed" ? [radio] : [])
+    }, nearby: { [radio] }, password: { _ in "fake-sharing-key-42" })
+    let window = ComputerWiFi.Window(generation: 1, elapsed: { .seconds(0) }, valid: { true },
+        requestAccess: { true }, confirm: { _, _ in true }, writing: { _ in true })
     while let line = readLine() {
         let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! Object
         let action = request.text("action")
@@ -126,14 +145,21 @@ func simulate() throws {
             if let value = request["refuse"] as? [String] { mock.refuse = Set(value) }
             if let value = request["ignore"] as? [String] { mock.ignore = Set(value) }
             if let value = request["scan"] as? String { mock.scan = value }
+            if let value = request["nativeWifi"] as? String { wifiMode = value }
             if let value = request["ip"] as? String { mock.saved["wifi_sta_ip"] = value }
             if let value = request["ssid"] as? String { mock.saved["wifi_sta_name"] = value }
+            if let value = request["client"] as? Bool { mock.saved["wifi_mode"] = value ? "1" : "2" }
+            if let value = request["auth"] as? String { mock.saved["wifi_sta_auth"] = value }
+            if let value = request["link"] as? String { mock.wifiLink = value }
+            if let value = request["btName"] as? String { mock.saved["bt_name"] = value }
+            if let value = request["btStatus"] as? String { mock.saved["bt_status"] = value }
+            if let value = request["cipher"] as? String { mock.answers["wifi_sta_encry"] = value }
             output["data"] = ["commands": commands]
         case "copy", "writing": break
         case "discover": output["data"] = ["devices": [["name": "TP85H", "ip": "192.168.10.82", "port": 9100]]]
         default:
             if action != "detect_usb" { commands.append(action) }
-            output = service.run(request)
+            output = action.hasPrefix("computer_wifi_") ? sharing.run(request, service: service, window: window) : service.run(request)
             let data = output["data"] as? Object
             if (data?["pending"] as? Bool) == true {
                 generation = String((Int(generation) ?? 0) + 1)
@@ -433,6 +459,55 @@ test("Clé WEP et chiffrement vide pour un réseau ouvert") {
     let o = try data(m.run("wifi", params: ["auth": "OPEN"]))
     m.saved["wifi_sta_encry"] = ""
     try check(try data(m.run("verify", params: ["expected": o["expected"]!]))["verified"] as? Bool == true)
+}
+test("TP85H : chiffrement WPA2 explicitement vide, refusé ou différent") {
+    let m = Mock()
+    let receipt = try data(m.run("wifi"))
+    let proof: Object = ["expected": receipt["expected"]!, "links": true]
+    m.saved["wifi_sta_encry"] = ""
+    m.saved["wifi_sta_ip"] = "192.168.10.81"
+    m.saved["bt_name"] = "Caisse"
+    m.wifiLink = "connected"
+    let result = try data(m.run("verify", params: proof))
+    try check(result["verified"] as? Bool == true && result["cipher_unreported"] as? Bool == true)
+    try check(result.text("wifi_link") == "connected" && (result["raw"] as? Object)?.text("bt_name") == "Caisse")
+    for value in ["ERROR", "TKIP", "-", "FAIL"] {
+        m.saved["wifi_sta_encry"] = value
+        let bad = try data(m.run("verify", params: proof))
+        try check(bad["verified"] as? Bool == false && bad["cipher_unreported"] as? Bool == false)
+    }
+    try check(m.writes.filter { $0 == "do \"wifi_update_params\"" }.count == 1)
+}
+test("Identité réseau : numéros ESC/POS complets et indépendants du numéro HPRT") {
+    let m = Mock()
+    m.saved["wifi_mode"] = "1"
+    m.saved["wifi_sta_ip"] = "192.168.10.81"
+    let usb = try data(m.run("status", params: ["links": true]))
+    try check(usb.text("escpos_serial") == m.escposID && usb.text("serial") != m.escposID)
+    let target: Object = ["mode": "net", "ip": "192.168.10.81", "serial": settings["serial_no"]!,
+                          "escpos_serial": usb.text("escpos_serial")]
+    m.answers["serial_no"] = ""
+    try check(try data(m.run("identify", params: target)).text("via") == "escpos")
+    _ = try data(m.run("wifi", params: target), "changed")
+    m.escposID += "0"
+    _ = try data(m.run("identify", params: target), "changed")
+    m.silent = ["serial_id"]
+    _ = try data(m.run("identify", params: target), "unverified")
+    m.answers["serial_no"] = settings["serial_no"]
+    try check(try data(m.run("identify", params: target)).text("via") == "serial")
+    m.answers["serial_no"] = "Autre"
+    _ = try data(m.run("identify", params: target), "changed")
+    try check(!m.writes.contains { $0.hasPrefix("setval") })
+}
+test("Identité ESC/POS : trame incomplète et adresses hors LAN") {
+    let m = Mock()
+    m.silent = ["serial_id"]
+    for malformed in ["_Test", "Test\0", "_\0", "_abc\0d\0", "_ABC X\0", "OK\0"] {
+        m.replies = [Array(malformed.utf8)]
+        try check(try m.printer.escposSerial().isEmpty)
+    }
+    try check(["192.168.10.81", "10.1.1.5", "172.16.0.10", "172.31.12.3"].allSatisfy(PrinterLink.local))
+    try check(!["127.0.0.1", "172.32.0.10", "1.1.1.1", "10.0.0.1\n"].contains(where: PrinterLink.local))
 }
 test("Un paramètre non lu ne confirme pas une mise à jour") {
     let m = Mock()

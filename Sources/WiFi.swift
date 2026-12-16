@@ -115,8 +115,8 @@ extension Printer {
         return ["eth", "wifi"].contains(value) ? value : ""
     }
 
-    func readWiFi() throws -> Bool {
-        let answer = try action("wifi_read_params")
+    func readWiFi(timeout: Double = 9) throws -> Bool {
+        let answer = try action("wifi_read_params", timeout: timeout)
         if answer.isEmpty { return false }
         guard Self.isOK(answer) else { throw Issue("L’imprimante refuse la lecture du module Wi-Fi. Vérifiez son interface active.", "module") }
         return true
@@ -124,6 +124,10 @@ extension Printer {
 
     func setting(_ name: String, timeout: Double = 0.7, readback: Bool = false) throws -> String {
         let reply = try get(name, timeout: timeout)
+        return Self.settingValue(name, reply, readback: readback)
+    }
+
+    private static func settingValue(_ name: String, _ reply: String, readback: Bool = false) -> String {
         // Do not trim real SSIDs, which may contain leading and trailing spaces.
         if name.hasSuffix("_name") { return reply }
         let value = reply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,14 +137,14 @@ extension Printer {
         return value
     }
 
-    func snapshot(usb: USBDevice?, extended: Bool = false) throws -> Object {
+    func snapshot(usb: USBDevice?, extended: Bool = false, verifying: Bool = false, links: Bool = false) throws -> Object {
         let responsive = try alive()
         let active = try interfaceMode()
         var raw: [String: String] = ["switch_wifi_eth": active]
         raw["serial_no"] = try setting("serial_no", timeout: 0.8)
         let readOK: Bool
         do {
-            readOK = try readWiFi()
+            readOK = try readWiFi(timeout: verifying ? 4 : 9)
         } catch let error as Issue where error.code == "module" {
             // Keep USB diagnostics and the Ethernet switch usable even if the
             // Wi-Fi module has not finished starting or is not fitted.
@@ -155,7 +159,7 @@ extension Printer {
             throw Issue("Aucune réponse de l’imprimante. Vérifiez l’alimentation et la connexion.", "timeout")
         }
         var keys = [String]()
-        if active != "eth" && (readOK || module || extended) {
+        if active != "eth" && (readOK || (!verifying && module) || extended) {
             if extended || raw["wifi_mode"] == "1" {
                 raw["wifi_dhcp"] = try setting("wifi_dhcp")
                 raw["wifi_sta_auth"] = try setting("wifi_sta_auth")
@@ -170,32 +174,115 @@ extension Printer {
         if extended {
             keys += ["model", "version", "wifi_version", "eth_dhcp", "eth_ip", "eth_mask", "eth_gateway", "eth_mac"]
         }
-        for key in keys { raw[key] = try setting(key) }
+        var emptyCipher = false
+        for key in keys {
+            if key == "wifi_sta_encry" {
+                try send("getval", key)
+                let packet = try responsePacket(timeout: 0.7)
+                emptyCipher = packet.emptyValue
+                raw[key] = Self.settingValue(key, packet.text)
+            } else { raw[key] = try setting(key) }
+        }
+        if (extended || links) && (!verifying || readOK) {
+            // A Bluetooth name alone says nothing about an active connection.
+            raw["bt_name"] = try setting("bt_name", timeout: 0.25)
+            raw["bt_status"] = try setting("bt_status", timeout: 0.25)
+            if raw["bt_status"] == "" { raw["bt_connected"] = try setting("bt_connected", timeout: 0.25) }
+        }
         let mode = active == "eth" || !readOK ? "" : ["1": "client", "2": "ap"][raw["wifi_mode"] ?? ""] ?? ""
         let ip = raw[mode == "client" ? "wifi_sta_ip" : "wifi_ap_ip"] ?? ""
         let name = raw[mode == "client" ? "wifi_sta_name" : "wifi_ap_name"] ?? ""
         let deviceSerial = raw["serial_no"] ?? ""
+        let id = links && usb != nil && mode == "client" && validIPv4(ip) ? try escposSerial() : ""
         return ["raw": raw, "via": transport.description, "alive": true, "escpos_responsive": responsive, "interface": active,
+                "escpos_serial": id,
                 "model": usb?.model ?? raw["model"] ?? "", "readOK": readOK,
                 "serial": deviceSerial.isEmpty ? (usb?.serial ?? "") : deviceSerial,
-                "wifi_module": module, "auth": normalizedAuth(raw["wifi_sta_auth"] ?? ""),
+                "wifi_module": module, "auth": normalizedAuth(raw["wifi_sta_auth"] ?? ""), "cipher_unreported": emptyCipher,
                 "wifi_mac": validMAC(mac) ? mac : "", "mode": mode,
                 "ssid": mode.isEmpty ? "" : name, "ip": !mode.isEmpty && validIPv4(ip) ? ip : "",
                 "eth_ip": raw["eth_ip"] ?? "", "eth_mac": raw["eth_mac"] ?? ""]
     }
 
+    // Scan labels often combine authentication and cipher. Keep the write and
+    // readback allowlists separate, and never infer PSK from an arbitrary prefix.
+    private static func scanAuth(_ value: String) -> String {
+        var token = normalizedAuth(value.uppercased().replacingOccurrences(of: "[ESS]", with: "")
+            .replacingOccurrences(of: "[WPS]", with: ""))
+        for suffix in ["TKIPAES", "AESTKIP", "TKIPCCMP", "CCMPTKIP", "CCMP", "AES", "TKIP"] where token.hasSuffix(suffix) {
+            token.removeLast(suffix.count)
+            break
+        }
+        switch token {
+        case "OPENNONE": return "OPEN"
+        case "OPENWEP": return "SHARED"
+        case "WPAPERSONAL": return "WPAPSK"
+        case "WPA2PERSONAL", "WPAWPA2PERSONAL", "WPA2WPA3", "WPA2WPA3PERSONAL", "WPA2WPA3PSK",
+             "WPA2PSKWPA3SAE", "WPA2PSKSAE", "WPA2WPA3PSKSAE", "WPA1PSKWPA2PSK",
+             "WPA2PSKWPA3PSK", "WPA2PSKWPA3": return "WPA2PSK"
+        default: return normalizedAuth(token)
+        }
+    }
+
+    static func scanRow(_ line: String) -> [String: String]? {
+        guard !line.isEmpty, line.utf8.count <= 1024 else { return nil }
+        let delimiter: Character
+        if line.contains("\t") { delimiter = "\t" }
+        else if let other = line.first(where: { ",;|".contains($0) }) { delimiter = other }
+        else { return nil }
+        var columns = line.split(separator: delimiter, omittingEmptySubsequences: false).map(String.init)
+        guard columns.count >= 2 else { return nil }
+        func securityColumn(_ value: String) -> Bool {
+            let token = scanAuth(value)
+            return ["WPA", "OPEN", "SHARED", "WEP", "OWE"].contains(where: token.hasPrefix)
+        }
+        // The usual HPRT format has an initial field (index or address).
+        // Also accept name/security rows, including a numeric network name.
+        let addressOrSignal = columns.count > 3 && securityColumn(columns[3]) &&
+            (validMAC(columns[2]) || Int(columns[2]) != nil)
+        let openWithCipher = columns.count > 2 && scanAuth(columns[1]) == "OPEN" &&
+            ["NONE", "WEP"].contains(columns[2].trimmingCharacters(in: .whitespaces).uppercased()) &&
+            Int(columns[0]) == nil && !validMAC(columns[0])
+        let indexed = columns.count > 2 && !openWithCipher &&
+            (addressOrSignal || securityColumn(columns[2]) || !securityColumn(columns[1]))
+        let index = indexed ? 1 : 0
+        guard columns.count > index + 1 else { return nil }
+        // Quoted names may contain the delimiter. Bare tab-separated names
+        // retain all spaces, including leading and trailing spaces.
+        if delimiter != "\t" && columns[index].hasPrefix("\"") {
+            guard let end = columns.indices.first(where: { $0 >= index && columns[$0].hasSuffix("\"") &&
+                ($0 > index || columns[$0].count > 1) }),
+                  end + 1 < columns.count else { return nil }
+            let quoted = columns[index...end].joined(separator: String(delimiter))
+            columns.replaceSubrange(index...end, with: [String(quoted.dropFirst().dropLast())])
+        }
+        let name = columns[index]
+        let authIndex = index + 1 + (addressOrSignal ? 1 : 0)
+        guard authIndex < columns.count else { return nil }
+        let auth = columns[authIndex].trimmingCharacters(in: .whitespaces)
+        var security = scanAuth(auth)
+        if security == "OPEN", columns.count > authIndex + 1, columns[authIndex + 1].uppercased() == "WEP" {
+            security = "SHARED"
+        }
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty, name.utf8.count <= 32,
+              !security.isEmpty, !["SSID", "AUTH", "AUTHMODE", "SECURITY", "AUTHENTICATION"].contains(security),
+              !columns.prefix(2).contains(where: { $0.uppercased() == "SSID" }) || securityColumn(auth),
+              (indexed && delimiter == "\t") || securityColumn(auth)
+        else { return nil }
+        return ["ssid": name, "auth": auth, "security": security, "extra": columns.dropFirst(authIndex + 1).joined(separator: " ")]
+    }
+
+    static func scanFailure(_ line: String) -> Bool {
+        ["ERROR", "FAIL", "NG"].contains(line.trimmingCharacters(in: .whitespaces).uppercased())
+    }
+
     static func networks(_ bytes: [UInt8]) -> [Object] {
-        let text = decode(bytes)
         var found: [Object] = []
         var seen = Set<String>()
-        for line in text.components(separatedBy: CharacterSet(charactersIn: "\r\n\0")) {
-            let columns = line.components(separatedBy: "\t")
-            guard columns.count >= 3 else { continue }
-            let name = columns[1], auth = columns[2].trimmingCharacters(in: .whitespaces)
-            guard !name.trimmingCharacters(in: .whitespaces).isEmpty, name.utf8.count <= 32,
-                  seen.insert(name + "\0" + normalizedAuth(auth)).inserted else { continue }
-            found.append(["ssid": name, "auth": auth, "security": normalizedAuth(auth),
-                          "extra": columns.dropFirst(3).joined(separator: " ")])
+        for line in bytes.split(whereSeparator: { $0 == 0 || $0 == 13 || $0 == 10 }) {
+            guard let row = scanRow(decode(Array(line))), let name = row["ssid"], let security = row["security"],
+                  seen.insert(name + "\0" + security).inserted else { continue }
+            found.append(row)
         }
         return found
     }
@@ -204,10 +291,10 @@ extension Printer {
         guard try interfaceMode() != "eth" else { throw Issue("Activez le Wi-Fi de l’imprimante avant la recherche.", "ethernet") }
         try send("do", "wifi_scan")
         let data = try collect(timeout: 16, idle: 1.2, scan: true)
-        if data.isEmpty { throw Issue("La recherche Wi-Fi n’a pas répondu. Essayez la saisie manuelle.", "scan") }
+        if data.isEmpty { throw Issue("L’imprimante n’a pas répondu à la recherche Wi-Fi.", "scan") }
         let networks = Self.networks(data)
-        if networks.isEmpty && Self.decode(data).uppercased().contains("ERROR") {
-            throw Issue("Le module n’a pas pu rechercher les réseaux. Saisissez le nom manuellement.", "module")
+        if networks.isEmpty && Self.decode(data).components(separatedBy: CharacterSet(charactersIn: "\r\n\0")).contains(where: Self.scanFailure) {
+            throw Issue("Le module Wi-Fi a refusé la recherche.", "module")
         }
         return networks
     }

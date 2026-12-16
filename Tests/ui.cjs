@@ -53,6 +53,15 @@ async function scenario(browser, name, fn, initial = {}) {
   // regular simulated USB transport and receipt verification on both engines.
   const share = { profile:{ssid:'  Boutique  ',auth:'WPA2PSK',encry:'AES'}, requests:[] };
   const host = async body => {
+    if (initial.nativeWifi && body.action.startsWith('computer_wifi_')) {
+      const reply = await post(body);
+      assert(!JSON.stringify(reply).includes('fake-sharing-key-42'));
+      return reply;
+    }
+    if (body.action === 'computer_wifi_networks') {
+      return share.nearbyError ? {ok:false, data:{code:'computer_wifi',error:share.nearbyError}}
+        : {ok:true, data:{networks:share.nearby || []}};
+    }
     const preview = body.action === 'computer_wifi_preview';
     if (!preview && body.action !== 'computer_wifi_apply') return post(body);
     share.requests.push(body);
@@ -98,7 +107,8 @@ async function scenario(browser, name, fn, initial = {}) {
       // Compress only the printer's restart delay, not input or dialog events.
       const now = Date.now.bind(Date), start = now(), timer = window.setTimeout.bind(window);
       Date.now = () => start + (now() - start) * 90;
-      window.setTimeout = (fn, ms, ...args) => timer(fn, [400,2500,4000].includes(ms) ? 14 : ms, ...args);
+      window.setTimeout = (fn, ms, ...args) => timer(fn,
+        [400,2500,4000].includes(ms) ? 14 : ms === 45000 ? 900 : ms === 14000 ? 500 : ms, ...args);
     }, windows);
     await page.goto(url);
     if (initial.power !== false && !initial.multi) await page.waitForSelector('body.connected #save:enabled');
@@ -191,11 +201,16 @@ async function run() {
       await p.click('#scan');
       await p.click('#accept');
       await p.waitForSelector('#networks button');
-      await checkActions(p, [true,'switch','status',false,'scan']);
+      await checkActions(p, [true,'switch','status',false,'computer_wifi_networks','scan']);
       assert.equal(await p.locator('#networks button').count(),3);
       await p.locator('#networks button').first().click();
       assert.equal(await p.inputValue('#ssid'),'Cafe');
       assert.equal(await p.inputValue('#auth'),'WPA2PSK');
+      await p.click('#show-list');
+      await p.waitForSelector('#networks button');
+      await checkActions(p, []);
+      assert.equal(await p.locator('#networks button').count(),3);
+      await p.click('#close');
       assert(!(await f()).commands.includes('wifi'));
     });
     await scenario(browser, 'Annulation et validation avant toute écriture', async(p,f)=>{
@@ -225,6 +240,96 @@ async function run() {
       assert.equal(commands.filter(a=>a==='wifi').length,1);
       assert(commands.filter(a=>a==='verify').length >= 2);
     },{mode:'wifi',ignore:['wifi_sta_name']});
+    await scenario(browser, 'TP85H sur Wi-Fi confirmé, chiffrement vide et Bluetooth non renseigné', async(p,f)=>{
+      await filled(p);
+      await save(p);
+      await p.waitForSelector('#done-icon.good');
+      await checkActions(p,['validate_wifi',true,'wifi','verify','verify',false]);
+      assert.match(await p.textContent('#done-text'),/ne précise pas le chiffrement/);
+      assert.match(await p.textContent('#done-text'),/joignable en Wi-Fi/);
+      assert.equal(await p.textContent('#wifi-state'),'Connectée');
+      assert.equal(await p.textContent('#wifi-name'),'Boutique');
+      assert.equal(await p.textContent('#bt-state'),'État inconnu');
+      assert.equal(await p.textContent('#bt-name'),'TP85H');
+      await p.click('#back');
+      if (process.env.TP85_CAPTURE_UI) await p.screenshot({path:'.build/wifi-links.png'});
+      await p.click('#test-link');
+      await checkActions(p,['identify']);
+      assert.match(await p.textContent('#notice-text'),/confirmé/);
+      await f({link:'different',btStatus:'connected'});
+      await p.click('#refresh');
+      await checkActions(p,['status']);
+      assert.equal(await p.textContent('#bt-state'),'Connectée');
+      assert.equal(await p.textContent('#wifi-state'),'IP à vérifier');
+      await f({link:'unreachable',btStatus:'disconnected',ssid:'<img src=x>   123456789012345678'});
+      await p.click('#refresh');
+      await checkActions(p,['status']);
+      assert.equal(await p.textContent('#bt-state'),'Déconnectée');
+      assert.equal(await p.textContent('#wifi-state'),'Non joignable');
+      assert.equal(await p.locator('#wifi-name img').count(),0);
+      await p.setViewportSize({width:790,height:555});
+      await p.emulateMedia({colorScheme:'dark'});
+      if (process.env.TP85_CAPTURE_UI) await p.screenshot({path:'.build/wifi-links-small.png'});
+      assert(await p.evaluate(()=>document.querySelector('aside').scrollWidth <= document.querySelector('aside').clientWidth));
+      await f({power:false});
+      await p.evaluate(()=>poll());
+      await p.waitForSelector('#device-hint');
+      assert.equal(await p.textContent('#wifi-name'),'');
+      assert.equal(await p.textContent('#bt-name'),'');
+      assert(await p.isHidden('#test-link'));
+    },{mode:'wifi',link:'connected',btName:'TP85H',ip:'192.168.10.81',cipher:''});
+    await scenario(browser, 'Même réseau déjà joignable, aucune clé ni écriture sans reconfiguration volontaire',async(p,f,share)=>{
+      await p.click('#computer-wifi');
+      await p.waitForSelector('#replace-wifi');
+      assert.match(await p.textContent('#done-title'),/Déjà connectée/);
+      await checkActions(p,['computer_wifi_preview','status']);
+      assert.equal(share.requests.length,1);
+      assert(!(await f()).commands.includes('wifi'));
+      share.applyError = 'cancelled';
+      await p.click('#replace-wifi');
+      await checkActions(p,['computer_wifi_preview','computer_wifi_apply']);
+      assert(!(await f()).commands.includes('wifi'));
+    },{mode:'wifi',client:true,ssid:'  Boutique  ',auth:'WPA2PSK',ip:'192.168.10.81',link:'connected'});
+    await scenario(browser, 'Deux lectures suffisent sans adresse IP, sans fausse connexion', async(p,f)=>{
+      await filled(p);
+      await save(p);
+      await p.waitForSelector('#done-icon.good');
+      await checkActions(p,['validate_wifi',true,'wifi','verify','verify',false]);
+      assert.equal(await p.textContent('#wifi-state'),'Sans adresse IP');
+      assert(await p.isHidden('#check-network'));
+      await f({ip:'192.168.10.81',link:'connected'});
+      await p.click('#verify');
+      await checkActions(p,['verify','verify']);
+      assert.equal(await p.textContent('#wifi-state'),'Connectée');
+    },{mode:'wifi'});
+    for (const blocked of ['verify','detect_usb']) await scenario(browser, 'Lecture bloquée, arrêt ou délai et réponse tardive ignorée pour ' + blocked, async(p,f)=>{
+      await p.evaluate(name=>{
+        const send = window.sendToMock;
+        window.sendToMock = body=>{
+          if (state.pending && body.action === name && !window.resumeRead) {
+            return new Promise(resolve=>{ window.resumeRead = () => resolve({ok:true,data:{devices:[],verified:true}}); });
+          }
+          return send(body);
+        };
+      },blocked);
+      await filled(p);
+      await save(p);
+      await p.waitForFunction(()=>!!window.resumeRead);
+      assert(await p.isVisible('#stop-verification'));
+      assert.match(await p.textContent('#progress-elapsed'),/s restantes/);
+      if (blocked==='verify') await p.click('#stop-verification');
+      await p.waitForSelector('#done-icon.warning');
+      assert.match(await p.textContent('#done-text'),blocked==='verify'?/arrêtée/:/Délai/);
+      assert(await p.isEnabled('#verify'));
+      assert(await p.isHidden('#stop-verification'));
+      assert(await p.evaluate(()=>!state.busy && !state.status && actions.at(-1)===false));
+      await p.click('#verify');
+      await p.waitForSelector('#done-icon.good');
+      await p.evaluate(async()=>{ await resumeRead(); await wait(60); });
+      assert.equal(await p.textContent('#done-title'),'Réglages enregistrés');
+      assert.equal(await p.textContent('#wifi-name'),'Boutique');
+      assert.equal((await f()).commands.filter(a=>a==='wifi').length,1);
+    },{mode:'wifi'});
     await scenario(browser, 'Refus sur la clé, aucune confirmation positive', async(p,f)=>{
       await filled(p);
       await save(p);
@@ -249,13 +354,105 @@ async function run() {
       await p.waitForSelector('#done-icon.good');
       assert.match(await p.textContent('#done-text'),/192\.168\.10\.120/);
     },{mode:'wifi'});
-    await scenario(browser, 'Scan vide, nom saisi à la main', async p=>{
+    await scenario(browser, 'Ouverture de la liste sans recherche, même avant le premier scan', async p=>{
+      await p.click('#show-list');
+      await p.waitForSelector('#scan-again');
+      await checkActions(p, []);
+      await p.click('#scan-again');
+      await p.waitForSelector('#confirm');
+      await p.click('#cancel');
+      await checkActions(p, []);
+    });
+    await scenario(browser, 'Réseau enregistré distinct des résultats et sécurité personnelle à confirmer', async(p,f,share)=>{
+      await p.click('#show-list');
+      assert.match(await p.textContent('#networks'),/Enregistré/);
+      assert(await p.isVisible('#scan-again'));
+      await checkActions(p,[]);
+      share.nearby = [{ssid:'Autre',security:'WPA2PSK',extra:'AES',confirmWPA2:true}];
+      await p.click('#scan-again');
+      await p.waitForSelector('#networks button:has-text("Autre"):has-text("WPA2")');
+      assert.match(await p.textContent('#networks'),/WPA2 à confirmer/);
+      await p.locator('#networks button').first().click();
+      assert.match(await p.textContent('#scan-note'),/accepte WPA2/);
+      assert(await p.isVisible('#scan-note'));
+      await checkActions(p,['computer_wifi_networks']);
+      assert(!(await f()).commands.includes('wifi'));
+    },{mode:'wifi',client:true,ssid:'Boutique',auth:'WPA2PSK'});
+    await scenario(browser, 'Scan vide, liste réouverte sans nouveau scan et saisie manuelle', async p=>{
       await p.click('#scan');
-      await p.waitForSelector('#scan-note');
+      await p.waitForSelector('#scan-again');
+      await checkActions(p,['computer_wifi_networks','scan']);
+      assert.match(await p.textContent('#dialog-body'), /aucun réseau/);
+      await p.click('#close');
+      await p.click('#show-list');
+      await p.waitForSelector('#scan-again');
+      await checkActions(p,[]);
+      await p.locator('#networks button').last().click();
+      assert(await p.isVisible('#scan-note'));
       assert(await p.isVisible('#ssid'));
       await filled(p);
       await save(p);
       await p.waitForSelector('#done-icon.good');
+    },{mode:'wifi',scan:''});
+    await scenario(browser, 'Choix et enregistrement après scan avec en-tête, séparateurs et chiffrement combiné', async(p,f)=>{
+      await p.click('#scan');
+      await p.waitForSelector('#networks button');
+      await checkActions(p,['computer_wifi_networks','scan']);
+      assert.equal(await p.locator('#networks button').count(),4);
+      await p.locator('#networks button').nth(1).click();
+      assert.equal(await p.inputValue('#ssid'),'  Atelier  ');
+      assert.equal(await p.inputValue('#auth'),'WPAPSK');
+      assert.equal(await p.inputValue('#cipher'),'TKIP');
+      await p.fill('#password',password);
+      await p.click('[aria-controls="password"]');
+      await p.click('#show-list');
+      await p.locator('#networks button').first().click();
+      assert.equal(await p.inputValue('#ssid'),'Cafe, Bar');
+      assert.equal(await p.inputValue('#password'),'');
+      assert.equal(await p.getAttribute('#password','type'),'password');
+      assert.equal(await p.inputValue('#auth'),'WPA2PSK');
+      assert.equal(await p.inputValue('#cipher'),'AES');
+      await p.fill('#password',password);
+      await save(p);
+      await p.waitForSelector('#done-icon.good');
+      assert.equal((await f()).commands.filter(a=>a==='scan').length,1);
+      assert.equal((await f()).commands.filter(a=>a==='wifi').length,1);
+    },{mode:'wifi',ip:'192.168.10.81',scan:'No.\tSSID\tSecurity\r\n1,"Cafe, Bar",WPA2/WPA3-Personal,AES\r\n2;  Atelier  ;WPA-PSK/TKIP\r\n3\tSalon\tWPA2-PSK/AES\r\n'});
+    await scenario(browser, 'Liste immédiate de l’ordinateur conservée si le module refuse la recherche', async(p,f,share)=>{
+      share.nearby = [{ssid:'  Local  ',security:'WPA2PSK',extra:'AES'}];
+      await filled(p);
+      await p.click('#scan');
+      await p.waitForSelector('#networks button');
+      if (process.env.TP85_CAPTURE_UI) await p.screenshot({path:'.build/networks-computer.png'});
+      assert.match(await p.textContent('#dialog-body'), /ordinateur/);
+      await checkActions(p,['computer_wifi_networks']);
+      await p.click('#scan-again');
+      await p.waitForSelector('#networks button:has-text("Local")');
+      assert.match(await p.textContent('#dialog-body'), /conservée/);
+      await p.locator('#networks button').first().click();
+      assert.equal(await p.inputValue('#ssid'),'  Local  ');
+      assert.equal(await p.inputValue('#password'),'');
+      assert.equal(await p.inputValue('#auth'),'WPA2PSK');
+      await checkActions(p,['scan']);
+      assert.deepEqual(share.requests, []);
+      assert(!(await f()).commands.includes('wifi'));
+    },{mode:'wifi',refuse:['wifi_scan']});
+    await scenario(browser, 'Accès Wi-Fi refusé, réouverture puis relance volontaire', async(p,f,share)=>{
+      share.nearbyError = 'Autorisation de localisation refusée.';
+      await p.click('#scan');
+      await p.waitForSelector('#scan-again');
+      assert.match(await p.textContent('#dialog-body'), /localisation/);
+      if (process.env.TP85_CAPTURE_UI) await p.screenshot({path:'.build/networks-empty.png'});
+      await p.click('#close');
+      await p.click('#show-list');
+      await checkActions(p,['computer_wifi_networks','scan']);
+      await f({scan:'1\tNouveau\tOPEN\r\n'});
+      await p.click('#scan-again');
+      await p.waitForSelector('#networks button:has-text("Nouveau")');
+      await checkActions(p,['computer_wifi_networks','scan']);
+      await p.locator('#networks button').first().click();
+      assert.equal(await p.inputValue('#ssid'),'Nouveau');
+      assert(await p.isHidden('#scan-note'));
     },{mode:'wifi',scan:''});
     await scenario(browser, 'Traitement des noms réseau comme texte et refus WPA3', async p=>{
       await p.click('#scan');
@@ -389,6 +586,61 @@ async function run() {
         await p.click('#close');
       }
     });
+    await scenario(browser, 'Moteur natif simulé de bout en bout, WPA3 seul puis WPA2/WPA3 en USB', async(p,f)=>{
+      await p.click('#computer-wifi');
+      await p.waitForSelector('#notice.warning');
+      assert.match(await p.textContent('#notice-text'), /WPA3/);
+      assert.equal(await p.inputValue('#ssid'),'  Boutique  ');
+      assert.equal(await p.inputValue('#password'),'');
+      await checkActions(p,['computer_wifi_preview']);
+      await f({nativeWifi:'mixed'});
+      await p.click('#computer-wifi');
+      await p.click('#accept');
+      await p.waitForSelector('#done-icon.good');
+      await checkActions(p,['computer_wifi_preview',true,'switch','status',false,'computer_wifi_preview','computer_wifi_apply',true,'verify','verify',false]);
+      assert.equal(await p.inputValue('#ssid'),'  Boutique  ');
+      assert.equal(await p.inputValue('#auth'),'WPA2PSK');
+      assert.equal(await p.inputValue('#cipher'),'AES');
+      assert.equal(await p.inputValue('#password'),'');
+      assert(!(await p.content()).includes('fake-sharing-key-42'));
+      await p.click('#back');
+      await p.click('#scan');
+      await p.waitForSelector('#networks button');
+      assert.match(await p.textContent('#dialog-body'), /ordinateur/);
+      await p.locator('#networks button').first().click();
+      assert.equal(await p.inputValue('#ssid'),'  Boutique  ');
+      await checkActions(p,['computer_wifi_networks']);
+      assert.equal((await f()).commands.filter(a=>a==='computer_wifi_apply').length,1);
+    },{nativeWifi:'wpa3',ip:'192.168.10.81',scan:''});
+    await scenario(browser, 'Sécurité non confirmée, suggestion sans bascule, partage ou lecture de clé', async(p,f,share)=>{
+      await filled(p);
+      await p.click('[aria-controls="password"]');
+      await p.selectOption('#ipmode','static');
+      share.profile = {ssid:'  Boutique  ',manual:'Vérifiez le WPA2 en 2,4 GHz avant de saisir le mot de passe.'};
+      await p.click('#computer-wifi');
+      await p.waitForSelector('#notice.warning');
+      await checkActions(p,['computer_wifi_preview']);
+      assert.equal(await p.inputValue('#ssid'),share.profile.ssid);
+      assert.equal(await p.inputValue('#password'),'');
+      assert.equal(await p.getAttribute('#password','type'),'password');
+      assert.equal(await p.inputValue('#auth'),'WPA2PSK');
+      assert.equal(await p.inputValue('#ipmode'),'dhcp');
+      assert.match(await p.textContent('#notice-text'), /WPA2/);
+      assert(await p.evaluate(()=>document.activeElement.id === 'password'));
+      assert.deepEqual((await f()).commands, ['status']);
+    });
+    await scenario(browser, 'Réseau personnel générique, avertissement avant la bascule et confirmation native', async(p,f,share)=>{
+      share.profile.confirmWPA2 = true;
+      await p.click('#computer-wifi');
+      await p.waitForSelector('#confirm');
+      assert.match(await p.textContent('#dialog-body'), /WPA2 à confirmer.*2,4 GHz/);
+      await p.click('#accept');
+      await p.waitForSelector('#done-icon.good');
+      const last = share.requests.at(-1);
+      assert.equal(last.action,'computer_wifi_apply');
+      assert.equal(last.auth,'WPA2PSK');
+      assert(!('confirmWPA2' in last));
+    },{ip:'192.168.10.81'});
     await scenario(browser, 'Wi-Fi de cet ordinateur, aperçu, bascule puis vérification USB', async(p,f,share)=>{
       assert.deepEqual(share.requests, []);
       if (process.env.TP85_CAPTURE_UI) {

@@ -42,9 +42,21 @@ final class Printer {
         let deadline = clock.now() + timeout
         var quietUntil = deadline
         var bytes = [UInt8]()
+        var lineStart = 0, hasScanResult = false
         while true {
             let remaining = min(deadline, quietUntil) - clock.now()
-            if remaining <= 0 { break }
+            if remaining <= 0 {
+                if scan && quietUntil < deadline && lineStart < bytes.count {
+                    // Some firmware omits the final line terminator. Don't
+                    // confuse an isolated OK or an incomplete header with a row.
+                    let tail = Self.decode(Array(bytes[lineStart...]))
+                    if Self.scanRow(tail) == nil && !Self.scanFailure(tail) {
+                        quietUntil = deadline
+                        continue
+                    }
+                }
+                break
+            }
             let packet = try transport.read(milliseconds: max(1, min(100, Int(remaining * 1000))))
             if packet.isEmpty {
                 clock.sleep(min(0.012, remaining))
@@ -54,10 +66,17 @@ final class Printer {
             guard bytes.count <= 131072 else { throw Issue("La réponse de l’imprimante est trop longue.", "protocol") }
             if oneByte { break }
             if scan {
-                // Some modules acknowledge the scan before sending the list.
-                // A lone NUL can precede the actual scan by several seconds.
-                // Some modules also NUL-terminate individual rows.
-                if bytes.contains(9) { quietUntil = clock.now() + idle }
+                // An OK, a table header or the first fragment can precede the
+                // actual list by seconds. Only a complete row starts the idle timeout.
+                for i in (bytes.count - packet.count)..<bytes.count where bytes[i] == 0 || bytes[i] == 10 || bytes[i] == 13 {
+                    if !hasScanResult && i > lineStart {
+                        let line = Self.decode(Array(bytes[lineStart..<i]))
+                        hasScanResult = Self.scanRow(line) != nil || Self.scanFailure(line)
+                    }
+                    lineStart = i + 1
+                }
+                if lineStart < bytes.count { quietUntil = clock.now() + 2 * idle }
+                else { quietUntil = hasScanResult ? clock.now() + idle : deadline }
             } else {
                 if bytes.last == 0 || bytes.suffix(2) == [13, 10] { break }
                 quietUntil = clock.now() + idle
@@ -112,10 +131,15 @@ final class Printer {
         String(bytes: bytes, encoding: .utf8) ?? String(bytes: bytes, encoding: .isoLatin1) ?? ""
     }
 
-    func response(timeout: Double = 1.4) throws -> String {
+    func responsePacket(timeout: Double) throws -> (text: String, emptyValue: Bool) {
         let bytes = try collect(timeout: timeout)
         log("Réponse · \(bytes.count) octet(s)")
-        return Self.decode(bytes).trimmingCharacters(in: CharacterSet(charactersIn: "\0\r\n"))
+        let text = Self.decode(bytes).trimmingCharacters(in: CharacterSet(charactersIn: "\0\r\n"))
+        return (text, !bytes.isEmpty && bytes.allSatisfy { $0 == 0 || $0 == 13 || $0 == 10 })
+    }
+
+    func response(timeout: Double = 1.4) throws -> String {
+        try responsePacket(timeout: timeout).text
     }
 
     func get(_ name: String, timeout: Double = 1.0) throws -> String {
@@ -132,6 +156,17 @@ final class Printer {
         try transport.write([0x10, 4, 1])
         let data = try collect(timeout: 1.2, oneByte: true)
         return !data.isEmpty
+    }
+
+    // GS I 68 requests the serial number. The '_' header and terminating
+    // NUL are part of the frame. Never match a truncated or partial reply.
+    func escposSerial() throws -> String {
+        try transport.write([0x1d, 0x49, 68])
+        let frame = try collect(timeout: 1.1, idle: 0.35)
+        guard (3...66).contains(frame.count), frame.first == 0x5f, frame.last == 0 else { return "" }
+        let serial = frame.dropFirst().dropLast()
+        guard serial.allSatisfy({ (33...126).contains($0) }) else { return "" }
+        return String(decoding: serial, as: UTF8.self)
     }
 
     static func isOK(_ text: String) -> Bool {

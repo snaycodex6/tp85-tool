@@ -1,15 +1,90 @@
 import Foundation
 import CoreWLAN
 
+/// Only used locally. A second access point with the same name is not proof
+/// that the current connection supports WPA2.
+struct WiFiRadio {
+    let bytes: Data
+    let bssid: String?
+    let security: Set<CWSecurity>
+    let band2GHz: Bool
+
+    init(bytes: Data, bssid: String?, security: Set<CWSecurity>, band2GHz: Bool) {
+        self.bytes = bytes
+        self.bssid = bssid?.lowercased()
+        self.security = security
+        self.band2GHz = band2GHz
+    }
+
+    init?(_ network: CWNetwork) {
+        guard let bytes = network.ssidData else { return nil }
+        let modes: [CWSecurity] = [.none, .WEP, .dynamicWEP, .wpaPersonal, .wpaPersonalMixed, .wpa2Personal,
+            .personal, .wpa3Personal, .wpa3Transition, .enterprise, .wpaEnterprise, .wpaEnterpriseMixed,
+            .wpa2Enterprise, .wpa3Enterprise, .OWE, .oweTransition]
+        self.init(bytes: bytes, bssid: network.bssid, security: Set(modes.filter(network.supportsSecurity)),
+                  band2GHz: network.wlanChannel?.channelBand == .band2GHz)
+    }
+
+    var personalMode: CWSecurity? {
+        guard security.isDisjoint(with: [.none, .WEP, .dynamicWEP, .enterprise, .wpaEnterprise, .wpaEnterpriseMixed,
+                                         .wpa2Enterprise, .wpa3Enterprise, .OWE, .oweTransition]) else { return nil }
+        if !security.isDisjoint(with: [.wpa2Personal, .wpaPersonalMixed, .wpa3Transition]) { return .wpa2Personal }
+        if security.contains(.wpaPersonal) && !security.contains(.wpa3Personal) { return .wpaPersonal }
+        return nil
+    }
+
+    static func nearby() throws -> [WiFiRadio] {
+        guard let wifi = CWWiFiClient.shared().interface(), wifi.powerOn() else {
+            throw Issue("Activez le Wi-Fi du Mac pour rechercher les réseaux à proximité.", "computer_wifi")
+        }
+        do {
+            return try wifi.scanForNetworks(withSSID: nil).compactMap(WiFiRadio.init)
+        } catch {
+            throw Issue("Le Mac n’a pas pu rechercher les réseaux Wi-Fi à proximité.", "computer_wifi")
+        }
+    }
+
+    static func suggestions(_ radios: [WiFiRadio]) -> [Object] {
+        var seen = Set<String>()
+        var networks = [Object]()
+        for radio in radios where radio.band2GHz {
+            guard let name = String(data: radio.bytes, encoding: .ascii),
+                  !name.trimmingCharacters(in: .whitespaces).isEmpty,
+                  (try? Printer.validateText(name, label: "SSID", limit: 32)) != nil else { continue }
+            let auth: String, cipher: String
+            let generic = radio.security == [.personal]
+            if radio.personalMode == .wpa2Personal || generic { (auth, cipher) = ("WPA2PSK", "AES") }
+            else if radio.personalMode == .wpaPersonal { (auth, cipher) = ("WPAPSK", "TKIP") }
+            else if radio.security == [.none] { (auth, cipher) = ("OPEN", "NONE") }
+            else { continue }
+            guard seen.insert(name + "\0" + auth).inserted else { continue }
+            var row: Object = ["ssid": name, "security": auth, "extra": cipher]
+            if generic { row["confirmWPA2"] = true }
+            networks.append(row)
+        }
+        return networks.sorted { $0.text("ssid") < $1.text("ssid") }
+    }
+}
+
 struct ActiveWiFi: Equatable {
     let ssid: String
     let security: CWSecurity
     let interface: String
+    private let bssid: String?
+    let confirmWPA2: Bool
     let auth: String
     let encry: String
     var metadata: [String: String] { ["ssid": ssid, "auth": auth, "encry": encry] }
 
-    init(bytes: Data, security: CWSecurity, interface: String) throws {
+    /// A suggestion is never saved as an authorized preview. The regular form
+    /// requires the user to enter a key and explicitly confirm the settings.
+    struct Manual: Error {
+        let ssid: String
+        let reason: String
+    }
+
+    init(bytes: Data, security: CWSecurity, interface: String, bssid: String? = nil,
+         radios: [WiFiRadio] = []) throws {
         guard let name = String(data: bytes, encoding: .ascii),
               !name.trimmingCharacters(in: .whitespaces).isEmpty,
               (try? Printer.validateText(name, label: "SSID", limit: 32)) != nil else {
@@ -18,23 +93,78 @@ struct ActiveWiFi: Equatable {
         self.ssid = name
         self.security = security
         self.interface = interface
+        self.bssid = bssid?.lowercased()
+        let radio = bssid.flatMap { id in
+            validMAC(id) ? radios.first { $0.bytes == bytes && $0.bssid == id.lowercased() } : nil
+        }
+        let advertised = radio?.personalMode
+        let generic = security == .personal && (radio?.security.isSubset(of: [.personal]) ?? true)
+        confirmWPA2 = generic
+        let mode: CWSecurity
         switch security {
+        case .personal where generic:
+            // macOS only identified a personal network. Require the user to
+            // confirm WPA2 availability in the native dialog before sharing.
+            mode = .wpa2Personal
+        case .personal, .unknown, .wpa3Personal:
+            guard let advertised, security != .wpa3Personal || advertised == .wpa2Personal else {
+                let wpa3 = security == .wpa3Personal || radio?.security.contains(.wpa3Personal) == true
+                let reason = wpa3 ? "Le Mac indique WPA3. L’imprimante ne prend pas en charge le WPA3 seul."
+                                  : "Le Mac ne précise pas la sécurité de ce réseau."
+                throw Manual(ssid: name, reason: reason + " Si le réseau accepte aussi le WPA2 personnel en 2,4 GHz, saisissez son mot de passe. Sinon, choisissez un autre réseau.")
+            }
+            mode = advertised
+        default: mode = security
+        }
+        switch mode {
         case .none: (auth, encry) = ("OPEN", "NONE")
         case .wpaPersonal: (auth, encry) = ("WPAPSK", "TKIP")
         case .wpa2Personal, .wpaPersonalMixed, .wpa3Transition: (auth, encry) = ("WPA2PSK", "AES")
-        default: throw Issue("Sécurité incompatible. Choisissez un réseau personnel WPA, WPA2 ou ouvert.", "computer_wifi")
+        case .enterprise, .wpaEnterprise, .wpaEnterpriseMixed, .wpa2Enterprise, .wpa3Enterprise, .dynamicWEP:
+            throw Issue("Ce réseau d’entreprise ne peut pas être partagé avec l’imprimante. Choisissez un Wi-Fi personnel en 2,4 GHz.", "computer_wifi")
+        default: throw Issue("Le partage ne prend pas en charge cette sécurité. Choisissez un réseau personnel WPA ou WPA2 en 2,4 GHz.", "computer_wifi")
         }
     }
 
     struct Unavailable: Error {}
 
-    static func current() throws -> ActiveWiFi {
+    func sameAssociation(_ bytes: Data, interface: String, security: CWSecurity, bssid: String?) -> Bool {
+        self.interface == interface && self.security == security && self.bssid == bssid?.lowercased() &&
+            Data(ssid.utf8) == bytes
+    }
+
+    static func current(_ previous: ActiveWiFi?) throws -> ActiveWiFi {
         guard let wifi = CWWiFiClient.shared().interface(), let name = wifi.interfaceName,
               wifi.powerOn(), wifi.interfaceMode() == .station else {
             throw Issue("Connectez ce Mac à un réseau Wi-Fi personnel.", "computer_wifi")
         }
         guard let bytes = wifi.ssidData() else { throw Unavailable() }
-        return try ActiveWiFi(bytes: bytes, security: wifi.security(), interface: name)
+        let security = wifi.security()
+        guard [.personal, .wpa3Personal, .unknown].contains(security) else {
+            return try ActiveWiFi(bytes: bytes, security: security, interface: name)
+        }
+        let bssid = wifi.bssid()?.lowercased()
+        // Recheck the live association every time, without starting another
+        // blocking radio scan during confirmation, keychain access or writes.
+        if let previous {
+            guard previous.sameAssociation(bytes, interface: name, security: security, bssid: bssid) else { throw Unavailable() }
+            return previous
+        }
+        var radios = [WiFiRadio]()
+        if let bssid, validMAC(bssid) {
+            func matching(_ results: Set<CWNetwork>?) -> [WiFiRadio] {
+                (results ?? []).filter { $0.ssidData == bytes && $0.bssid?.lowercased() == bssid }.compactMap(WiFiRadio.init)
+            }
+            radios = matching(wifi.cachedScanResults())
+            if radios.first?.personalMode == nil {
+                let fresh = matching(try? wifi.scanForNetworks(withSSID: bytes))
+                if !fresh.isEmpty { radios = fresh }
+            }
+            guard wifi.ssidData() == bytes, wifi.bssid()?.lowercased() == bssid, wifi.security() == security else {
+                throw Issue("La connexion Wi-Fi du Mac a changé. Relancez le partage.", "wifi_changed")
+            }
+        }
+        return try ActiveWiFi(bytes: bytes, security: security, interface: name, bssid: bssid, radios: radios)
     }
 }
 
@@ -51,23 +181,48 @@ final class ComputerWiFi {
     }
 
     private var preview: (network: ActiveWiFi, id: String, session: String, generation: Int)?
-    private let current: () throws -> ActiveWiFi
-    private let password: (ActiveWiFi) -> String?
+    private let current: (ActiveWiFi?) throws -> ActiveWiFi
+    private let nearby: () throws -> [WiFiRadio]
+    private let password: ((ActiveWiFi) -> String?)?
 
-    init(current: @escaping () throws -> ActiveWiFi = ActiveWiFi.current,
-         password: @escaping (ActiveWiFi) -> String? = { network in
-             var value: NSString?
-             guard CWKeychainFindWiFiPassword(.user, Data(network.ssid.utf8), &value) == errSecSuccess else { return nil }
-             return value as String?
-         }) {
+    init(current: @escaping (ActiveWiFi?) throws -> ActiveWiFi = ActiveWiFi.current,
+         nearby: @escaping () throws -> [WiFiRadio] = WiFiRadio.nearby,
+         password: ((ActiveWiFi) -> String?)? = nil) {
         self.current = current
+        self.nearby = nearby
         self.password = password
+    }
+
+    // Only the confirmed, still active personal network may be queried.
+    // Never retry a denial, cancellation or authentication failure.
+    static func savedPassword(for network: ActiveWiFi, recheck: () throws -> Void,
+                              lookup: (CWKeychainDomain, Data) -> (OSStatus, String?) = { domain, ssid in
+        var value: NSString?
+        let status = CWKeychainFindWiFiPassword(domain, ssid, &value)
+        return (status, value as String?)
+    }) throws -> String {
+        let missing = Issue("La clé de ce réseau est absente des trousseaux accessibles au Mac. Le réseau est prérempli. Saisissez son mot de passe.", "wifi_key")
+        guard network.auth == "WPAPSK" || network.auth == "WPA2PSK" else { throw missing }
+        let ssid = Data(network.ssid.utf8)
+        for domain in [CWKeychainDomain.user, .system] {
+            if domain == .system { try recheck() }
+            let (status, value) = lookup(domain, ssid)
+            if status == errSecSuccess, let value, !value.isEmpty { return value }
+            if status == errSecItemNotFound || status == errSecSuccess { continue }
+            if status == errSecUserCanceled {
+                throw Issue("Accès au trousseau annulé. Aucun réglage Wi-Fi envoyé.", "cancelled")
+            }
+            throw Issue("Le Mac n’a pas autorisé la lecture de la clé Wi-Fi. Le réseau est prérempli. Saisissez son mot de passe.", "wifi_key")
+        }
+        throw missing
     }
 
     func run(_ body: Object, service: Service, window: Window) -> Object {
         do {
             let data = try execute(body, service: service, window: window)
             return ["ok": true, "data": data]
+        } catch let manual as ActiveWiFi.Manual {
+            return ["ok": true, "data": ["ssid": manual.ssid, "manual": manual.reason]]
         } catch {
             let issue = error as? Issue ?? Issue("Partage impossible. Vérifiez l’imprimante et le réseau Wi-Fi.", "computer_wifi")
             return ["ok": false, "data": ["code": issue.code, "error": issue.message]]
@@ -79,11 +234,13 @@ final class ComputerWiFi {
         preview = nil
         let cancelled = Issue("Partage annulé ou expiré. Aucun réglage envoyé.", "cancelled")
         let changed = Issue("La connexion Wi-Fi du Mac a changé. Relancez l’aperçu.", "wifi_changed")
-        let keyFailure = Issue("Mot de passe indisponible ou incompatible. Saisissez-le manuellement.", "wifi_key")
+        let keyFailure = Issue("La clé enregistrée est incompatible avec l’imprimante. Utilisez 8 à 63 caractères ASCII sans guillemet double ou 64 chiffres hexadécimaux.", "wifi_key")
         let isPreview = body.text("action") == "computer_wifi_preview"
+        let isList = body.text("action") == "computer_wifi_networks"
+        let isApply = body.text("action") == "computer_wifi_apply"
         var allowed = Set(["action", "mode", "usb_id", "session", "verbose"])
-        if !isPreview { allowed.formUnion(["ssid", "auth", "encry"]) }
-        guard isPreview || body.text("action") == "computer_wifi_apply",
+        if isApply { allowed.formUnion(["ssid", "auth", "encry"]) }
+        guard isPreview || isList || isApply,
               Set(body.keys).isSubset(of: allowed), body["mode"] as? String == "usb",
               let id = body["usb_id"] as? String, let session = body["session"] as? String else {
             throw Issue("Sélectionnez une imprimante USB.", "changed")
@@ -93,10 +250,21 @@ final class ComputerWiFi {
             guard window.valid(), window.elapsed() < .seconds(45) else { throw cancelled }
         }
         try requireValidPreview()
+        if isList {
+            let authorized = window.requestAccess()
+            try requireValidPreview()
+            guard authorized else {
+                throw Issue("Pour afficher les réseaux du Mac, autorisez la localisation de TP85 Tool dans Réglages Système.", "computer_wifi")
+            }
+            let radios = try nearby()
+            try requireValidPreview()
+            _ = try service.confirmedUSB(id: id, session: session)
+            return ["networks": WiFiRadio.suggestions(radios)]
+        }
         if isPreview {
             func readNetwork() throws -> ActiveWiFi {
                 // Invalidation takes priority even when the system lookup failed.
-                let result = Result { try current() }
+                let result = Result { try current(nil) }
                 try requireValidPreview()
                 return try result.get()
             }
@@ -111,7 +279,9 @@ final class ComputerWiFi {
                 catch is ActiveWiFi.Unavailable { throw unavailable }
             }
             preview = (network, device.id, device.session, window.generation)
-            return network.metadata
+            var result: Object = network.metadata
+            if network.confirmWPA2 { result["confirmWPA2"] = true }
+            return result
         }
         guard let previous, previous.generation == window.generation else { throw changed }
         guard previous.id == device.id, previous.session == device.session else {
@@ -122,7 +292,7 @@ final class ComputerWiFi {
         func recheck() throws {
             guard window.valid() else { throw cancelled }
             _ = try service.confirmedUSB(id: id, session: session)
-            guard (try? current()) == network else { throw changed }
+            guard (try? current(network)) == network else { throw changed }
             guard window.valid(), window.elapsed() < .seconds(60) else { throw cancelled }
         }
         try recheck()
@@ -132,9 +302,11 @@ final class ComputerWiFi {
         return try autoreleasepool {
             var fields: Object = network.metadata
             if network.auth != "OPEN" {
-                let secret = password(network)
+                let secret: String?
+                if let password { secret = password(network) }
+                else { secret = try Self.savedPassword(for: network, recheck: recheck) }
                 try recheck()
-                guard let secret else { throw keyFailure }
+                guard let secret else { throw Issue("Clé indisponible. Saisissez le mot de passe du réseau.", "wifi_key") }
                 fields["password"] = secret
             }
             guard let plan = try? WiFiPlan(fields, ap: false) else { throw keyFailure }

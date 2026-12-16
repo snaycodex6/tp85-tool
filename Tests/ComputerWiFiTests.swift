@@ -9,6 +9,8 @@ private final class SharingFixture {
     let mock = Mock()
     var available = [device]
     var network: ActiveWiFi
+    var radios = [WiFiRadio]()
+    var scans = 0
     var granted = true, active = true
     var seconds = 0, reads = 0, keys = 0, confirmations = 0, access = 0, opens = 0
     var guardStates = [Bool]()
@@ -19,10 +21,13 @@ private final class SharingFixture {
     var onPermission: () -> Bool = { false }
     init(_ security: CWSecurity = .wpa2Personal) throws { network = try profile(security) }
 
-    lazy var bridge = ComputerWiFi(current: { [unowned self] in
+    lazy var bridge = ComputerWiFi(current: { [unowned self] _ in
         reads += 1
         try onRead()
         return network
+    }, nearby: { [unowned self] in
+        scans += 1
+        return radios
     }, password: { [unowned self] requested in
         guard requested == network else { return nil }
         keys += 1
@@ -52,6 +57,37 @@ private final class SharingFixture {
 }
 
 func computerWiFiTests() {
+    test("Partage Mac : clé du réseau confirmé dans le trousseau utilisateur ou système simulé") {
+        let network = try SharingFixture().network
+        for system in [false, true] {
+            var domains = [CWKeychainDomain](), checks = 0, correctSSID = true
+            let key = try ComputerWiFi.savedPassword(for: network, recheck: { checks += 1 }) { domain, ssid in
+                domains.append(domain)
+                if ssid != Data(network.ssid.utf8) { correctSSID = false }
+                if system && domain == .user { return (errSecItemNotFound, nil) }
+                return (errSecSuccess, "fake-key-only")
+            }
+            try check(key == "fake-key-only" && correctSSID && checks == (system ? 1 : 0))
+            try check(domains == (system ? [.user, .system] : [.user]))
+        }
+    }
+    test("Partage Mac : aucun autre trousseau après refus, annulation ou changement de réseau") {
+        let network = try SharingFixture().network
+        for (status, code) in [(errSecAuthFailed, "wifi_key"), (errSecUserCanceled, "cancelled"),
+                               (errSecInteractionNotAllowed, "wifi_key"), (errSecItemNotFound, "wifi_changed")] {
+            var calls = 0
+            try rejects(code) {
+                _ = try ComputerWiFi.savedPassword(for: network, recheck: { throw Issue("Changement", "wifi_changed") }) { _, _ in
+                    calls += 1
+                    return (status, nil)
+                }
+            }
+            try check(calls == 1)
+        }
+        try rejects("wifi_key") {
+            _ = try ComputerWiFi.savedPassword(for: network, recheck: {}) { _, _ in (errSecItemNotFound, nil) }
+        }
+    }
     test("Partage Mac : aucune invite de localisation à partir de 45 secondes") {
         var ms = 44999, calls = 0
         let deadline = SharingDeadline(elapsed: { .milliseconds(ms) })
@@ -149,7 +185,8 @@ func computerWiFiTests() {
     }
 
     test("Partage Mac : compatibilité, préservation des octets et refus des profils inconnus") {
-        for security in [CWSecurity.WEP, .unknown, .wpa3Personal, .wpa2Enterprise, .personal] {
+        for security in [CWSecurity.WEP, .dynamicWEP, .OWE, .oweTransition, .enterprise, .wpaEnterprise,
+                         .wpaEnterpriseMixed, .wpa2Enterprise, .wpa3Enterprise] {
             try rejects("computer_wifi") { _ = try profile(security) }
         }
         for name in ["", " ", "é", "a\0b", "a\"b", String(repeating: "a", count: 33)] {
@@ -158,8 +195,65 @@ func computerWiFiTests() {
         try check(try profile(.wpaPersonal, name: "a").encry == "TKIP")
         try check(try profile(.wpa3Transition, name: String(repeating: "z", count: 32)).auth == "WPA2PSK")
     }
+    test("Partage Mac : profil personnel générique et accord explicite WPA2") {
+        let f = try SharingFixture(.personal)
+        let preview = try data(f.run())
+        try check(f.network.confirmWPA2 && preview["confirmWPA2"] as? Bool == true)
+        try check(preview.text("auth") == "WPA2PSK" && preview.text("encry") == "AES")
+        f.granted = false
+        _ = try data(f.run(f.network.metadata), "cancelled")
+        try check(f.keys == 0 && f.mock.writes.isEmpty)
+        f.granted = true
+        _ = try data(f.run())
+        _ = try data(f.run(f.network.metadata))
+        try check(f.keys == 1 && f.mock.saved["wifi_sta_auth"] == "WPA2PSK" && f.mock.saved["wifi_sta_encry"] == "AES")
+    }
+    test("Partage Mac : contrôle du nom exact, de la sécurité, de l’interface et de la borne") {
+        let bytes = Data("  Boutique  ".utf8), id = "02:00:00:00:00:AA"
+        let wifi = try ActiveWiFi(bytes: bytes, security: .personal, interface: "simulation", bssid: id)
+        try check(wifi.sameAssociation(bytes, interface: "simulation", security: .personal, bssid: id.lowercased()))
+        try check(!wifi.sameAssociation(bytes, interface: "simulation", security: .wpa2Personal, bssid: id))
+        try check(!wifi.sameAssociation(bytes, interface: "autre", security: .personal, bssid: id))
+        try check(!wifi.sameAssociation(bytes, interface: "simulation", security: .personal, bssid: nil))
+        try check(!wifi.sameAssociation(bytes, interface: "simulation", security: .personal, bssid: "02:00:00:00:00:BB"))
+        try check(!wifi.sameAssociation(Data("Boutique".utf8), interface: "simulation", security: .personal, bssid: id))
+    }
+    test("Partage Mac : WPA2 annoncé par la borne active malgré le mode négocié") {
+        let bytes = Data("  Boutique  ".utf8), id = "02:00:00:00:00:AB"
+        for security in [CWSecurity.wpa3Personal, .personal, .unknown] {
+            for modes: Set<CWSecurity> in [[.wpa3Transition], [.wpa2Personal, .wpa3Personal]] {
+                let radio = WiFiRadio(bytes: bytes, bssid: id.lowercased(), security: modes, band2GHz: false)
+                let f = try SharingFixture()
+                f.network = try ActiveWiFi(bytes: bytes, security: security, interface: "simulation", bssid: id, radios: [radio])
+                let preview = try data(f.run())
+                try check(!f.network.confirmWPA2 && preview as? [String: String] == ["ssid": "  Boutique  ", "auth": "WPA2PSK", "encry": "AES"])
+                _ = try data(f.run(preview))
+                try check(f.keys == 1 && f.confirmations == 1 && f.mock.saved["wifi_sta_auth"] == "WPA2PSK")
+            }
+        }
+    }
+    test("Partage Mac : pas de clé pour WPA3 seul, borne homonyme ou sécurité ambiguë") {
+        let bytes = Data("Cafe".utf8), id = "02:00:00:00:00:01"
+        for radio in [
+            WiFiRadio(bytes: bytes, bssid: id, security: [.wpa3Personal], band2GHz: false),
+            WiFiRadio(bytes: bytes, bssid: id, security: [.enterprise, .wpa2Personal], band2GHz: true),
+            WiFiRadio(bytes: bytes, bssid: nil, security: [.wpa2Personal], band2GHz: true),
+            WiFiRadio(bytes: bytes, bssid: "02:00:00:00:00:02", security: [.wpa2Personal], band2GHz: true),
+            WiFiRadio(bytes: Data("Cafe ".utf8), bssid: id, security: [.wpa2Personal], band2GHz: true)
+        ] {
+            for mode in [CWSecurity.wpa3Personal, .unknown] {
+                let f = try SharingFixture()
+                let previous = try data(f.run())
+                f.onRead = { _ = try ActiveWiFi(bytes: bytes, security: mode, interface: "simulation", bssid: id, radios: [radio]) }
+                let suggestion = try data(f.run())
+                try check(suggestion.text("ssid") == "Cafe" && suggestion.text("manual").contains("2,4 GHz") && suggestion.count == 2)
+                _ = try data(f.run(previous), "wifi_changed")
+                try check(f.keys == 0 && f.confirmations == 0 && f.opens == 0 && f.mock.writes.isEmpty)
+            }
+        }
+    }
     test("Partage Mac : CLI, TCP, paire VID/PID et paramètres libres refusés sans accès") {
-        for action in ["computer_wifi_preview", "computer_wifi_apply"] {
+        for action in ["computer_wifi_preview", "computer_wifi_apply", "computer_wifi_networks"] {
             let service = Service(devices: { throw Failure("USB interdit") })
             _ = try data(service.run(["action": action]), "invalid")
         }
@@ -173,13 +267,37 @@ func computerWiFiTests() {
         _ = try data(f.run(metadata, overrides: ["ssid": "Autre"]), "wifi_changed")
         try check(f.reads == 1 && f.keys == 0 && f.confirmations == 0 && f.mock.writes.isEmpty)
     }
+    test("Recherche Mac : réseaux compatibles en 2,4 GHz uniquement, sans clé ni identifiant de borne") {
+        let f = try SharingFixture()
+        let request = ["action": "computer_wifi_networks"]
+        func radio(_ name: String, _ mode: CWSecurity, band: Bool = true) -> WiFiRadio {
+            WiFiRadio(bytes: Data(name.utf8), bssid: "02:00:00:00:00:01", security: [mode], band2GHz: band)
+        }
+        f.radios = [radio("  Cafe  ", .wpa3Transition), radio("  Cafe  ", .wpa2Personal),
+                    radio("Incompatible", .wpa3Personal), radio("5GHz", .wpa2Personal, band: false),
+                    radio("Autre", .wpaEnterprise), radio("Café", .wpa2Personal), radio("", .none),
+                    radio("Libre", .none), radio("Local", .wpaPersonal), radio("Personnel", .personal)]
+        _ = try data(f.run(overrides: request), "computer_wifi")
+        try check(f.scans == 0)
+        f.onPermission = { true }
+        _ = try data(f.run(overrides: ["action": "computer_wifi_networks", "ssid": "injecté"]), "changed")
+        let previous = try data(f.run())
+        let result = try data(f.run(overrides: request))
+        let rows = result["networks"] as? [Object] ?? []
+        try check(rows.map { $0.text("ssid") } == ["  Cafe  ", "Libre", "Local", "Personnel"])
+        try check(rows.map { $0.text("security") } == ["WPA2PSK", "OPEN", "WPAPSK", "WPA2PSK"])
+        try check(rows.last?["confirmWPA2"] as? Bool == true)
+        try check(!String(describing: result).contains("02:00:00:00:00:01"))
+        _ = try data(f.run(previous), "wifi_changed")
+        try check(f.scans == 1 && f.keys == 0 && f.confirmations == 0 && f.mock.writes.isEmpty)
+    }
     test("Partage Mac : session inactive et permission de réseau refusée") {
         let f = try SharingFixture()
         f.active = false
         _ = try data(f.run(), "cancelled")
         try check(f.reads == 0 && f.access == 0)
         f.active = true
-        f.bridge = ComputerWiFi(current: { throw ActiveWiFi.Unavailable() },
+        f.bridge = ComputerWiFi(current: { _ in throw ActiveWiFi.Unavailable() },
                                 password: { [unowned f] _ in f.keys += 1; return nil })
         _ = try data(f.run(), "computer_wifi")
         try check(f.access == 1 && f.keys == 0 && f.confirmations == 0 && f.mock.writes.isEmpty)

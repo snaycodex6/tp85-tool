@@ -45,7 +45,7 @@ button.danger { color: var(--red) }
 button.danger:not(:disabled):hover { background: var(--red-bg); border-color: var(--red) }
 button.wide { width: 100%; padding: 12px 18px; font-size: 15px; margin-top: 25px; gap: 9px; border-radius: 10px }
 aside { min-width: 0; background-color: var(--rail); border-right: 1px solid var(--line); overflow-y: auto }
-.rail { margin: 0 auto; max-width: 370px; display: flex; flex-direction: column; min-height: 100%; padding: 25px clamp(21px, 3vw, 36px) 24px; text-align: center }
+.rail { margin: 0 auto; max-width: 370px; display: flex; flex-direction: column; height: 100%; padding: 25px clamp(21px, 3vw, 36px) 24px; text-align: center }
 .switch { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; border-radius: 10px; padding: 3px; background: var(--group) }
 .switch button { font-size: 13px; border-radius: 7px; padding: 6px; color: var(--muted) }
 .switch button svg { width: 16px; height: 16px }
@@ -64,10 +64,21 @@ body:not(.connected) .product img { opacity: .65; filter: grayscale(.75) }
 #link.error { color: var(--red) }
 .dot { height: 8px; width: 8px; border-radius: 50%; background: currentColor }
 #link.ready .dot { box-shadow: 0 0 0 3px var(--ok-bg) }
-#device-info { padding: 15px 0 12px; margin: 25px 0 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line) }
+#device-info { padding: 11px 0; margin: 17px 0 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line) }
 dl>div { display: flex; align-items: baseline; gap: 10px; justify-content: space-between; padding: 7px 0; font-size: 13px }
 dt { color: var(--muted); flex-shrink: 0; text-align: left }
 dd { font-weight: 500; text-align: right; min-width: 0 }
+#facts>div { padding: 4px 0 }
+#facts .connection-state { color: var(--muted) }
+#facts .connection-state dt { display: inline-flex; gap: 7px; color: var(--fg); font-weight: 550; align-items: center }
+.connection-state .dot { width: 7px; height: 7px; background: var(--faint) }
+#facts .connection-state.ready { color: var(--ok) }
+.connection-state.ready .dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-bg) }
+#facts .connection-state.warning { color: var(--warn) }
+.connection-state.warning .dot { background: var(--warn) }
+#wifi-name, #bt-name { white-space: pre-wrap; unicode-bidi: isolate }
+#test-link { margin-top: 6px; font-size: 12px }
+#stop-verification { margin-top: 16px; color: var(--accent) }
 #serial, #copy-ip { font: 12px/1.6 ui-monospace, Menlo, monospace; letter-spacing: -.2px }
 #copy-ip { padding: 0; border-radius: 2px }
 #copy-ip:disabled { opacity: 1; color: var(--muted) }
@@ -166,8 +177,10 @@ pre { white-space: pre-wrap; overflow-y: auto; max-height: 36vh; margin-top: 17p
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1d273b; color: #fff; padding: 11px 16px; border-radius: 10px; box-shadow: 0 4px 18px #0001; font-weight: 500; font-size: 13px; pointer-events: none }
 @media (max-height: 640px) {
   .rail { padding-top: 18px; padding-bottom: 15px }
-  .product { flex-basis: 185px }
-  #device-info { margin-top: 16px; padding: 9px 0 }
+  .product { flex-basis: 150px; min-height: 105px }
+  #device-info { margin-top: 12px; padding: 7px 0 }
+  #facts>div { padding: 3px 0 }
+  .device-actions { margin-top: 8px }
   #page { padding-top: 20px }
   nav button:not(.quiet) { padding: 16px 2px 14px }
   .field { margin-top: 14px }

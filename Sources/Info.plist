@@ -8,14 +8,14 @@
   <key>CFBundleExecutable</key><string>TP85Tool</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>TP85Tool.icns</string>
-  <key>CFBundleVersion</key><string>3</string>
-  <key>CFBundleShortVersionString</key><string>2.1.0</string>
+  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleShortVersionString</key><string>2.1.1</string>
   <key>CFBundleDevelopmentRegion</key><string>fr</string>
   <key>CFBundleLocalizations</key><array><string>fr</string></array>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSLocationUsageDescription</key><string>macOS demande cette autorisation pour identifier le réseau Wi-Fi actif à votre demande. TP85 Tool ne relève pas votre position.</string>
-  <key>NSLocationWhenInUseUsageDescription</key><string>macOS demande cette autorisation pour identifier le réseau Wi-Fi actif à votre demande. TP85 Tool ne relève pas votre position.</string>
+  <key>NSLocationUsageDescription</key><string>macOS exige cette autorisation pour identifier le Wi-Fi actif ou rechercher des réseaux à votre demande. TP85 Tool ne relève pas votre position.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>macOS exige cette autorisation pour identifier le Wi-Fi actif ou rechercher des réseaux à votre demande. TP85 Tool ne relève pas votre position.</string>
   <key>NSLocalNetworkUsageDescription</key><string>TP85 Tool recherche votre imprimante et vérifie sa connexion sur le réseau local.</string>
   <key>NSBonjourServices</key><array><string>_pdl-datastream._tcp</string></array>
   <key>NSPrincipalClass</key><string>NSApplication</string>

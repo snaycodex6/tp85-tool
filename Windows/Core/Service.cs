@@ -27,7 +27,8 @@ internal record Reply(bool ok, object data, string log = "")
 // The same JSON contract is used by WebView2, the CLI and the cross-platform tests.
 internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDevice, ITransport> openUsb,
                               Func<object> discover, Timing? timing = null,
-                              Func<string, int, ITransport>? openTcp = null)
+                              Func<string, int, ITransport>? openTcp = null,
+                              Func<string, string, string>? probe = null)
 {
     public Reply Run(JsonElement request)
     {
@@ -93,17 +94,48 @@ internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDe
         var printer = new Printer(transport, timing ?? Timing.SystemClock, log);
         printer.Drain();
         string serial = body.Text("serial");
-        if (usb == null && serial != "" && printer.Get("serial_no").Trim() != serial)
-            throw new Issue("Le numéro de série à cette adresse ne correspond pas à l’imprimante choisie.", "changed");
+        var mismatch = new Issue("Le numéro de série à cette adresse ne correspond pas à l’imprimante choisie.", "changed");
+        // Compare ESC/POS IDs to one another, never to a truncated HPRT
+        // serial. This independent check must never authorize writes.
+        if (action == "identify")
+        {
+            string id = body.Text("escpos_serial");
+            if (usb != null || (serial == "" && id == "")) throw new Issue("Numéro de série manquant.");
+            if (id != "")
+            {
+                string actual = printer.EscposSerial();
+                if (actual != "")
+                {
+                    if (actual != id) throw mismatch;
+                    return new { matched = true, via = "escpos" };
+                }
+            }
+        }
+        if (usb == null && serial != "")
+        {
+            string response = printer.Get("serial_no").Trim();
+            if (response != "" && response != serial) throw mismatch;
+            if (response == "" && action != "identify")
+                throw new Issue("Le numéro de série réseau est indisponible.", "changed");
+            if (action == "identify" && response != "") return new { matched = true, via = "serial" };
+        }
         switch (action)
         {
             case "identify":
-                if (usb != null || serial == "") throw new Issue("Numéro de série manquant.");
-                return new { matched = true };
-            case "status": case "info": return printer.Snapshot(usb, action == "info", null);
-            case "verify":
-                if (!body.TryGetProperty("expected", out var fields)) throw new Issue("Réglages à contrôler incomplets.");
-                return printer.Snapshot(usb, false, fields);
+                throw new Issue("L’adresse de l’imprimante répond sur le port d’impression, sans transmettre de numéro de série.", "unverified");
+            case "status": case "info": case "verify":
+                bool links = body.Flag("links");
+                JsonElement? expected = null;
+                if (action == "verify")
+                {
+                    if (!body.TryGetProperty("expected", out var fields)) throw new Issue("Réglages à contrôler incomplets.");
+                    expected = fields;
+                }
+                var info = printer.Snapshot(usb, action == "info", expected, links);
+                if (links && usb != null && (string)info["mode"] == "client" && PrinterLink.Local((string)info["ip"]) &&
+                    (action != "verify" || info["verified"] is true))
+                    info["wifi_link"] = (probe ?? PrinterLink.Probe)((string)info["ip"], (string)info["escpos_serial"]);
+                return info;
             case "scan": return printer.Scan();
             case "switch": return printer.Switch(body.Text("target"));
             case "wifi": case "ap": return printer.Apply(plan!);

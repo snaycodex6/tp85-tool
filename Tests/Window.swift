@@ -30,8 +30,13 @@ func checkWindow(_ view: WKWebView) {
       if (Number(getComputedStyle(byId('save')).opacity) < 0.99 || Number(getComputedStyle(image).opacity) < 0.99) return 'transition';
       byId('serial').textContent = 'TP85HV••••••••';
       byId('ssid').value = '';
+      byId('wifi-name').textContent = 'Réseau masqué';
+      byId('bt-name').textContent = 'Nom masqué';
+      byId('device-picker').hidden = true;
+      for (const field of ['static-ip', 'gateway', 'netmask']) byId(field).value = '';
       if (byId('ip-label').textContent !== 'Module Wi-Fi') byId('copy-ip').textContent = '—';
-      return 'OK ' + title + ' / ' + link + ' / ' + active;
+      return 'OK ' + link + ' / ' + active + ' / Wi-Fi ' + byId('wifi-state').textContent +
+        ' / Bluetooth ' + byId('bt-state').textContent;
     })()
     """
     func inspect() {

@@ -79,8 +79,11 @@ extension Printer {
         let keys = mode == "1" ? ["wifi_sta_name", "wifi_sta_auth", "wifi_dhcp"] : ["wifi_ap_name", "wifi_ap_auth", "wifi_ap_ip"]
         guard keys.allSatisfy({ expected[$0]?.isEmpty == false }) else { throw Issue("Réglages à contrôler incomplets.") }
         var fields = expected
-        // The TP85H reports an empty encryption value on an OPEN network.
-        if fields["wifi_sta_auth"] == "OPEN" && (raw["wifi_sta_encry"] ?? "").isEmpty {
+        // The TP85H can send just a terminator even for WPA2. A timeout,
+        // a refusal or a different cipher must still fail verification.
+        let personal = ["WPAPSK", "WPA2PSK"].contains(fields["wifi_sta_auth"] ?? "") &&
+            ["AES", "TKIP"].contains(fields["wifi_sta_encry"] ?? "") && snapshot["cipher_unreported"] as? Bool == true
+        if mode == "1", fields["wifi_sta_auth"] == "OPEN" || personal, (raw["wifi_sta_encry"] ?? "").isEmpty {
             fields.removeValue(forKey: "wifi_sta_encry")
         }
         let missing = fields.keys.filter { (raw[$0] ?? "").isEmpty }.sorted()

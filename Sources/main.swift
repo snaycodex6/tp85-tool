@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
         switch body.text("action") {
-        case "computer_wifi_preview", "computer_wifi_apply":
+        case "computer_wifi_preview", "computer_wifi_apply", "computer_wifi_networks":
             shareWiFi(body, reply: replyHandler)
         case "copy":
             let pasteboard = NSPasteboard.general
@@ -128,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func shareWiFi(_ body: Object, reply: @escaping (Any?, String?) -> Void) {
         let start = ContinuousClock.now
+        let listing = body.text("action") == "computer_wifi_networks"
         let token = generation
         let deadline = SharingDeadline(elapsed: { start.duration(to: .now) })
         let pageValid = { [self] in
@@ -149,11 +150,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                     }
                 }
             }
+            // A search must start in the foreground. An authorized result
+            // remains valid if the user switches focus while the radio scans.
+            let valid = {
+                listing ? DispatchQueue.main.sync { pageValid() } : foreground()
+            }
             let context = ComputerWiFi.Window(generation: token,
                 elapsed: deadline.elapsed,
-                valid: foreground,
+                valid: valid,
                 requestAccess: {
-                    self.requestNetworkAccess(deadline, active: active, pageValid: pageValid) && foreground()
+                    self.requestNetworkAccess(deadline, active: active, pageValid: pageValid) && valid()
                 },
                 confirm: { network, device in
                     DispatchQueue.main.sync {
@@ -182,9 +188,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
     }
 
-    // Only after an explicit preview with no visible SSID. Never start location updates.
+    // Only for a user-initiated preview or network search. Never start location updates.
     private func requestNetworkAccess(_ deadline: SharingDeadline, active: () -> Bool, pageValid: () -> Bool) -> Bool {
         let requested = DispatchQueue.main.sync {
+            guard pageValid() else { return false }
+            if locationAccess.authorizationStatus == .authorizedAlways { return true }
             guard active(), locationAccess.authorizationStatus == .notDetermined else { return false }
             return deadline.startPermission { locationAccess.requestWhenInUseAuthorization() }
         }
@@ -203,15 +211,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         alert.messageText = "Remplacer les réglages Wi-Fi de l’imprimante ?"
         let detail = network.auth == "OPEN"
             ? "Ce réseau ouvert ne chiffre pas les échanges."
-            : "Le Mac demandera le mot de passe au trousseau et le transmettra à cette imprimante par USB."
+            : "Le Mac demandera la clé de ce réseau au trousseau de l’utilisateur, puis au trousseau système si elle est absente. La clé sera transmise à cette imprimante par USB."
+        let compatibility = network.confirmWPA2
+            ? "Le Mac indique un réseau personnel sans préciser la version. Confirmez uniquement si ce réseau accepte WPA2 en 2,4 GHz."
+            : "Le réseau doit être disponible en 2,4 GHz."
+        let security = ["OPEN": "ouvert", "WPAPSK": "WPA personnel", "WPA2PSK": "WPA2 personnel"][network.auth] ?? network.auth
         alert.informativeText = """
-        Réseau « \(network.ssid) » (\(network.auth))
+        Réseau « \(network.ssid) » (\(security))
         Imprimante USB \(device.model) · \(device.id)
 
-        \(detail) Le réseau doit être disponible en 2,4 GHz. L’adresse IP sera attribuée automatiquement (DHCP).
+        \(compatibility)
+
+        \(detail) L’adresse IP sera attribuée automatiquement (DHCP).
         """
         alert.addButton(withTitle: "Annuler")
-        alert.addButton(withTitle: "Transmettre")
+        alert.addButton(withTitle: network.confirmWPA2 ? "Transmettre en WPA2" : "Transmettre")
         let timeout = Timer(timeInterval: 0.1, repeats: true) { _ in
             if NSApp.modalWindow === alert.window && !valid() {
                 NSApp.abortModal()

@@ -6,7 +6,7 @@ final class TCPTransport: Transport {
     let description: String
     private let fd: Int32
 
-    init(ip: String, port: Int) throws {
+    init(ip: String, port: Int, connectTimeout: Double = 3.5) throws {
         guard validIPv4(ip) || ip == "127.0.0.1", (1...65535).contains(port) else { throw Issue("Adresse IPv4 ou port invalide.") }
         description = "\(ip):\(port)"
         let socketFD = socket(AF_INET, SOCK_STREAM, 0)
@@ -30,7 +30,7 @@ final class TCPTransport: Transport {
         if connectError != 0 {
             var code: Int32 = 0, length = size
             guard connectError == EINPROGRESS || connectError == EINTR,
-                  try Self.wait(fd, POLLOUT, until: ProcessInfo.processInfo.systemUptime + 3.5, operation: { (1, 0) }) != nil,
+                  try Self.wait(fd, POLLOUT, until: ProcessInfo.processInfo.systemUptime + connectTimeout, operation: { (1, 0) }) != nil,
                   getsockopt(fd, SOL_SOCKET, SO_ERROR, &code, &length) == 0, code == 0
             else { throw Issue("Imprimante injoignable. Vérifiez l’adresse, le port et l’accès au réseau local du Mac.", "network") }
         }
@@ -110,6 +110,28 @@ final class TCPTransport: Transport {
             }
         }) else { return [] }
         return Array(buffer.prefix(n))
+    }
+}
+
+/// A printer may accept jobs on 9100 without returning HPRT values over TCP.
+/// Check only the address read via USB. A listening port by itself is insufficient.
+enum PrinterLink {
+    static func local(_ ip: String) -> Bool {
+        guard validIPv4(ip) else { return false }
+        let parts = ip.split(separator: ".").compactMap { Int($0) }
+        return parts.count == 4 && (parts[0] == 10 || (parts[0] == 172 && (16...31).contains(parts[1])) ||
+            (parts[0] == 192 && parts[1] == 168))
+    }
+
+    static func probe(_ ip: String, _ expectedID: String) -> String {
+        guard local(ip) else { return "unknown" }
+        do {
+            let link = try TCPTransport(ip: ip, port: 9100, connectTimeout: 2)
+            guard !expectedID.isEmpty else { return "reachable" }
+            let printer = Printer(link)
+            guard let actual = try? printer.escposSerial(), !actual.isEmpty else { return "reachable" }
+            return actual == expectedID ? "connected" : "different"
+        } catch { return "unreachable" }
     }
 }
 

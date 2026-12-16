@@ -11,7 +11,7 @@ internal sealed class Sharing
     internal UsbDevice Device = Simulation.First;
     internal readonly Simulation Printer = new();
     internal readonly List<bool> Guard = [];
-    internal int Reads, Prompts, Queries, Opens;
+    internal int Reads, Prompts, Queries, Opens, Scans;
     internal bool Accept = true;
     internal Action? OnPrompt, OnRead, OnQuery, OnAvailable;
     internal LocalDocument? Current;
@@ -41,7 +41,11 @@ internal sealed class Sharing
             Reads++;
             OnRead?.Invoke();
             return Sentinel;
-        }, () => [Device], _ => { Opens++; return Printer; }, Printer.Clock));
+        }, () => [Device], _ => { Opens++; return Printer; }, Printer.Clock, () =>
+        {
+            Scans++;
+            return new { networks = new[] { new { ssid = "Local", security = "WPA2PSK", extra = "AES" } } };
+        }));
         Document.ContentLoading(1);
         var detect = Printer.Service.Run(JsonSerializer.SerializeToElement(new { action = "detect_usb" }));
         if (!detect.ok || Current != Document || !Document.Loaded || Document.Wifi == null) throw new Exception("Détection initiale perdue.");
