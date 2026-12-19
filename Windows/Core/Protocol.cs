@@ -207,13 +207,13 @@ internal sealed partial class Printer(ITransport transport, Timing clock, Action
             string token = ScanAuth(value);
             return new[] { "WPA", "OPEN", "SHARED", "WEP", "OWE" }.Any(p => token.StartsWith(p, StringComparison.Ordinal));
         }
-        bool addressOrSignal = columns.Length > 3 && SecurityColumn(columns[3]) &&
+        bool preAddressOrSignal = columns.Length > 3 && SecurityColumn(columns[3]) &&
             (Settings.MacAddress(columns[2]) || int.TryParse(columns[2], out _));
         bool openWithCipher = columns.Length > 2 && ScanAuth(columns[1]) == "OPEN" &&
             columns[2].Trim().ToUpperInvariant() is "NONE" or "WEP" &&
             !int.TryParse(columns[0], out _) && !Settings.MacAddress(columns[0]);
         bool indexed = columns.Length > 2 && !openWithCipher &&
-            (addressOrSignal || SecurityColumn(columns[2]) || !SecurityColumn(columns[1]));
+            (preAddressOrSignal || SecurityColumn(columns[2]) || !SecurityColumn(columns[1]));
         int index = indexed ? 1 : 0;
         if (columns.Length <= index + 1) return null;
         string ssid = columns[index];
@@ -223,16 +223,22 @@ internal sealed partial class Printer(ITransport transport, Timing clock, Action
             int last = Array.FindIndex(columns, ssid.Length == 1 ? index + 1 : index, col => col.EndsWith('"'));
             if (last == -1 || last + 1 >= columns.Length) return null;
             ssid = string.Join(delimiter, columns[index..(last + 1)])[1..^1];
-            authIndex = last + 1;
+            string[] rebuilt = new string[columns.Length - (last - index)];
+            Array.Copy(columns, 0, rebuilt, 0, index);
+            rebuilt[index] = ssid;
+            Array.Copy(columns, last + 1, rebuilt, index + 1, columns.Length - last - 1);
+            columns = rebuilt;
         }
+        bool addressOrSignal = columns.Length > index + 2 && SecurityColumn(columns[index + 2]) &&
+            (Settings.MacAddress(columns[index + 1]) || int.TryParse(columns[index + 1], out _));
         if (addressOrSignal) authIndex++;
         if (authIndex >= columns.Length) return null;
         string auth = columns[authIndex].Trim(), security = ScanAuth(auth);
-        if (security == "OPEN" && columns.Length > authIndex + 1 && columns[authIndex + 1].ToUpperInvariant() == "WEP")
+        if (security == "OPEN" && columns.Length > authIndex + 1 && columns[authIndex + 1].Trim().ToUpperInvariant() == "WEP")
             security = "SHARED";
         if (string.IsNullOrWhiteSpace(ssid) || Utf8.GetByteCount(ssid) > 32 ||
             security is "" or "SSID" or "AUTH" or "AUTHMODE" or "SECURITY" or "AUTHENTICATION" ||
-            (columns.Take(2).Any(col => col.ToUpperInvariant() == "SSID") && !SecurityColumn(auth)) ||
+            (columns.Take(2).Any(col => col.Trim().ToUpperInvariant() == "SSID") && !SecurityColumn(auth)) ||
             (!(indexed && delimiter == '\t') && !SecurityColumn(auth))) return null;
         return new(ssid, auth, security, string.Join(' ', columns.Skip(authIndex + 1)));
     }

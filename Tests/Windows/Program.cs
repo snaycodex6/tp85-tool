@@ -748,5 +748,49 @@ Test("Authentification refusée avant tout accès au profil Windows", _ =>
         catch (Issue error) when (error.Code == "wifi_key") { }
     }
 });
+Test("Scan Windows : SSID entre guillemets avec virgule, WEP espacé et blocage token", m =>
+{
+    m.Answers["wifi_scan"] = "1,\"Cafe, Bar\",02:00:00:00:00:01,WPA2PSK,AES\r\n2,\"Lab, 2\",-64,WPA2PSK,AES\r\n3,Legacy,OPEN, WEP \r\n SSID , AUTH , SIGNAL \r\n";
+    var rows = Call(m, "scan").GetProperty("networks");
+    Check(rows.GetArrayLength() == 3);
+    Check(rows[0].Text("ssid") == "Cafe, Bar" && rows[0].Text("security") == "WPA2PSK");
+    Check(rows[1].Text("ssid") == "Lab, 2" && rows[1].Text("security") == "WPA2PSK");
+    Check(rows[2].Text("ssid") == "Legacy" && rows[2].Text("security") == "SHARED");
+    Call(m, "raw_get", new { name = "wifi_auth_token" }, "invalid");
+});
+Test("Signal Windows : structure WLAN_BSS_ENTRY, fréquences, résumé 2,4 GHz et validation", _ =>
+{
+    Check(System.Runtime.InteropServices.Marshal.SizeOf<WindowsWifi.BssEntry>() == 360);
+    Check((int)System.Runtime.InteropServices.Marshal.OffsetOf<WindowsWifi.BssEntry>(nameof(WindowsWifi.BssEntry.Rssi)) == 56);
+    Check((int)System.Runtime.InteropServices.Marshal.OffsetOf<WindowsWifi.BssEntry>(nameof(WindowsWifi.BssEntry.LinkQuality)) == 60);
+    Check((int)System.Runtime.InteropServices.Marshal.OffsetOf<WindowsWifi.BssEntry>(nameof(WindowsWifi.BssEntry.ChannelCenterFrequency)) == 92);
+    Check((int)System.Runtime.InteropServices.Marshal.OffsetOf<WindowsWifi.BssEntry>(nameof(WindowsWifi.BssEntry.IeOffset)) == 352);
+    Check(WindowsWifi.FrequencyInfo(2437000) == ("2.4", 6));
+    Check(WindowsWifi.FrequencyInfo(2484000) == ("2.4", 14));
+    Check(WindowsWifi.FrequencyInfo(5180000) == ("5", 36));
+    Check(WindowsWifi.FrequencyInfo(5955000) == ("6", 1));
+    var samples = new[] {
+        new WindowsWifi.RadioSample("Boutique"u8.ToArray(), -64, 72, 6, "2.4"),
+        new WindowsWifi.RadioSample("Boutique"u8.ToArray(), -48, 98, 36, "5")
+    };
+    var mixed = JsonSerializer.SerializeToElement(WindowsWifi.SignalSummary("Boutique", samples, connected: true));
+    Check(mixed.Flag("found") && mixed.Flag("found_2ghz") && mixed.GetProperty("rssi").GetInt32() == -64 &&
+          mixed.Text("rating") == "good" && mixed.Text("best_other_band") == "5");
+    var only5 = JsonSerializer.SerializeToElement(WindowsWifi.SignalSummary("Boutique", [samples[1]]));
+    Check(only5.Flag("found") && !only5.Flag("found_2ghz") && only5.Text("band") == "5");
+    var absent = JsonSerializer.SerializeToElement(WindowsWifi.SignalSummary("Boutique", []));
+    Check(!absent.Flag("found") && absent.Text("rating") == "absent");
+    var cw = new ComputerWifi(() => Sharing.Personal, _ => "", () => [], _ => throw new Exception(), Timing.SystemClock,
+        () => new { networks = Array.Empty<object>() }, ssid => WindowsWifi.SignalSummary(ssid, samples));
+    long now = Timing.SystemClock.Now();
+    var ok = cw.MeasureSignal(JsonSerializer.SerializeToElement(new { action = "computer_wifi_signal", ssid = "Boutique" }), now, () => true);
+    Check(ok.ok);
+    var bad = cw.MeasureSignal(JsonSerializer.SerializeToElement(new { action = "computer_wifi_signal", ssid = "" }), now, () => true);
+    Check(!bad.ok);
+    var extra = cw.MeasureSignal(JsonSerializer.SerializeToElement(new { action = "computer_wifi_signal", ssid = "Boutique", extra = "x" }), now, () => true);
+    Check(!extra.ok);
+    var expired = cw.MeasureSignal(JsonSerializer.SerializeToElement(new { action = "computer_wifi_signal", ssid = "Boutique" }), now - 45000, () => true);
+    Check(!expired.ok);
+});
 Console.WriteLine($"{count} scénarios du moteur Windows validés.");
 return 0;

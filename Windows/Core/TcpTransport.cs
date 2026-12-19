@@ -45,7 +45,8 @@ internal sealed class TcpTransport : ITransport
     {
         try
         {
-            if (!socket.Poll(milliseconds * 1000, SelectMode.SelectRead)) return [];
+            int microseconds = Math.Clamp(milliseconds, 0, int.MaxValue / 1000) * 1000;
+            if (!socket.Poll(microseconds, SelectMode.SelectRead)) return [];
             var buffer = new byte[4096];
             int count = socket.Receive(buffer);
             if (count == 0) throw new Issue("L’imprimante a fermé la connexion réseau.", "disconnected");

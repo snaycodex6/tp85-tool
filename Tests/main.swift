@@ -126,11 +126,21 @@ func simulate() throws {
     }, open: { _, _ in mock }, probe: { _, _ in mock.wifiLink })
     let bytes = Data("  Boutique  ".utf8), bssid = "02:00:00:00:00:10"
     var wifiMode = ""
-    let radio = WiFiRadio(bytes: bytes, bssid: bssid, security: [.wpa3Transition], band2GHz: true)
+    var signalPreset: Object?
+    let radio = WiFiRadio(bytes: bytes, bssid: bssid, security: [.wpa3Transition], band2GHz: true,
+                          rssi: -62, noise: -94, channel: 6, band: "2.4")
     let sharing = ComputerWiFi(current: { _ in
         try ActiveWiFi(bytes: bytes, security: .wpa3Personal, interface: "simulation", bssid: bssid,
                        radios: wifiMode == "mixed" ? [radio] : [])
-    }, nearby: { [radio] }, password: { _ in "fake-sharing-key-42" })
+    }, nearby: { [radio] }, signal: { ssid in
+        if let preset = signalPreset {
+            var copy = preset
+            copy["ssid"] = ssid
+            return copy
+        }
+        return WiFiRadio.signalSummary(for: ssid, radios: [radio], connected: ssid == "  Boutique  ",
+                                       liveRSSI: -62, liveNoise: -94, liveChannel: 6, liveBand: "2.4")
+    }, password: { _ in "fake-sharing-key-42" })
     let window = ComputerWiFi.Window(generation: 1, elapsed: { .seconds(0) }, valid: { true },
         requestAccess: { true }, confirm: { _, _ in true }, writing: { _ in true })
     while let line = readLine() {
@@ -154,12 +164,17 @@ func simulate() throws {
             if let value = request["btName"] as? String { mock.saved["bt_name"] = value }
             if let value = request["btStatus"] as? String { mock.saved["bt_status"] = value }
             if let value = request["cipher"] as? String { mock.answers["wifi_sta_encry"] = value }
+            if let value = request["signal"] as? Object { signalPreset = value }
             output["data"] = ["commands": commands]
         case "copy", "writing": break
         case "discover": output["data"] = ["devices": [["name": "TP85H", "ip": "192.168.10.82", "port": 9100]]]
         default:
             if action != "detect_usb" { commands.append(action) }
-            output = action.hasPrefix("computer_wifi_") ? sharing.run(request, service: service, window: window) : service.run(request)
+            if action == "computer_wifi_signal" {
+                output = sharing.measureSignal(request, window: window)
+            } else {
+                output = action.hasPrefix("computer_wifi_") ? sharing.run(request, service: service, window: window) : service.run(request)
+            }
             let data = output["data"] as? Object
             if (data?["pending"] as? Bool) == true {
                 generation = String((Int(generation) ?? 0) + 1)
@@ -539,6 +554,20 @@ test("Réponse continue et volume excessif sont bornés") {
     try rejects("busy") { try m.printer.drain() }
     m.replies = [Array(repeating: 1, count: 131073)]
     try rejects("protocol") { _ = try m.printer.collect(timeout: 1.0) }
+}
+test("Scan avec virgule dans un SSID entre guillemets et WEP espacé") {
+    let row = Printer.scanRow("1,\"Cafe, Bar\",02:00:00:00:00:01,WPA2PSK,AES")
+    try check(row?["ssid"] == "Cafe, Bar" && row?["security"] == "WPA2PSK")
+    let sigRow = Printer.scanRow("2,\"Lab, 2\",-64,WPA2PSK,AES")
+    try check(sigRow?["ssid"] == "Lab, 2" && sigRow?["security"] == "WPA2PSK")
+    let wepRow = Printer.scanRow("3,Legacy,OPEN, WEP ")
+    try check(wepRow?["ssid"] == "Legacy" && wepRow?["security"] == "SHARED")
+    try check(Printer.scanRow(" SSID , AUTH , SIGNAL ") == nil)
+}
+test("Blocage des lectures brutes contenant token") {
+    let m = Mock()
+    _ = try data(m.run("raw_get", params: ["name": "wifi_auth_token"]), "invalid")
+    try check(m.writes.isEmpty)
 }
 
 transportTests()

@@ -183,7 +183,7 @@ final class USBTransport: Transport {
                 guard remaining > 0 else { throw Issue("Délai d’envoi USB dépassé.", "timeout") }
                 let size = Int32(clamping: data.count - offset)
                 var sent: Int32 = 0
-                let result = bulk(data.baseAddress!.advanced(by: offset), size, &sent, UInt32(remaining))
+                let result = bulk(data.baseAddress!.advanced(by: offset), size, &sent, UInt32(clamping: Int64(remaining)))
                 // A timeout can still report a partial or complete transfer.
                 if result != LIBUSB_ERROR_TIMEOUT.rawValue || sent <= 0 || sent > size {
                     try check(result)

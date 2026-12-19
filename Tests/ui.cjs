@@ -782,6 +782,39 @@ async function run() {
       })));
       await p.evaluate(()=>acknowledgeRelease());
     },{mode:'wifi'});
+    await scenario(browser, 'Mesure de portée et signal Wi-Fi (2,4 GHz, 5 GHz seul, hors portée, suivi)', async(p,f)=>{
+      await p.waitForSelector('#check-signal:visible');
+      await p.click('#check-signal');
+      await p.waitForSelector('#signal-view:visible');
+      await p.waitForFunction(()=>document.querySelector('#signal-rating').textContent.includes('Bon signal'));
+      assert.match(await p.textContent('#signal-ssid'), /  Boutique  /);
+      assert.match(await p.textContent('#signal-metrics'), /76 %.*-62 dBm/);
+      assert.match(await p.textContent('#signal-compat'), /2,4 GHz/);
+      assert.equal(await p.locator('#signal-bars span.on').count(), 3);
+
+      await f({signal:{found:true,found_2ghz:false,connected:false,rssi:-54,quality:92,rating:'excellent',band:'5',channel:36,ap_count:1,ap_count_2ghz:0,measured_at:'08:20:00'}});
+      await p.click('#signal-refresh');
+      await p.waitForFunction(()=>document.querySelector('#signal-compat').textContent.includes('uniquement en 5 GHz'));
+      assert.equal(await p.locator('#signal-hero.warn').count(), 1);
+
+      await f({signal:{found:false,found_2ghz:false,connected:false,quality:0,rating:'absent',band:'',ap_count:0,ap_count_2ghz:0,measured_at:'08:20:03'}});
+      await p.click('#signal-refresh');
+      await p.waitForFunction(()=>document.querySelector('#signal-rating').textContent.includes('Hors de portée'));
+      assert.equal(await p.locator('#signal-bars span.on').count(), 0);
+
+      await p.click('#signal-live');
+      assert.equal(await p.getAttribute('#signal-live','aria-pressed'), 'true');
+      await p.click('#close');
+      await p.waitForFunction(()=>signalState.live === false);
+
+      await p.fill('#ssid', 'AutreReseau');
+      await p.click('#check-signal-form');
+      await p.waitForFunction(()=>document.querySelector('#signal-ssid').textContent === 'AutreReseau');
+      assert(await p.isVisible('#signal-switch'));
+      await p.click('#signal-switch');
+      await p.waitForFunction(()=>document.querySelector('#signal-ssid').textContent === '  Boutique  ');
+      await p.click('#close');
+    },{mode:'wifi',client:true,ssid:'  Boutique  ',ip:'192.168.10.81',auth:'WPA2PSK',link:'connected'});
     if (windows) await scenario(browser, 'WebView2 rejette les réponses invalides et libère la fenêtre au délai', async p=>{
       for (const reply of [undefined, null, {ok:'oui'}, {ok:true,data:null}]) {
         await p.evaluate(async reply=>{

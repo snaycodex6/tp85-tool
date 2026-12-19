@@ -62,8 +62,8 @@ final class Printer {
                 clock.sleep(min(0.012, remaining))
                 continue
             }
+            guard bytes.count + packet.count <= 131072 else { throw Issue("La réponse de l’imprimante est trop longue.", "protocol") }
             bytes += packet
-            guard bytes.count <= 131072 else { throw Issue("La réponse de l’imprimante est trop longue.", "protocol") }
             if oneByte { break }
             if scan {
                 // An OK, a table header or the first fragment can precede the
@@ -109,18 +109,30 @@ final class Printer {
 
     func send(_ verb: String, _ name: String, _ value: String? = nil) throws {
         try Self.validateName(name)
-        var text = "\(verb) \"\(name)\""
         if let value {
             try Self.validateText(value, label: "La valeur")
-            text += " \"\(value)\""
         }
         // Never log values or raw packets (including password echoes).
         log("\(verb) \(name)")
-        var frame = Self.prefix + text.utf8 + [13, 10]
+        var frame = [UInt8]()
+        frame.reserveCapacity(Self.prefix.count + verb.utf8.count + name.utf8.count + (value?.utf8.count ?? 0) + 10)
+        frame += Self.prefix
+        frame += verb.utf8
+        frame += [32, 34] // ' "'
+        frame += name.utf8
+        frame += [34] // '"'
+        if let value {
+            frame += [32, 34] // ' "'
+            frame += value.utf8
+            frame += [34] // '"'
+        }
+        frame += [13, 10]
         defer {
-            if name.contains("password") {
+            if value != nil {
                 frame.withUnsafeMutableBytes { raw in
-                    _ = memset_s(raw.baseAddress, raw.count, 0, raw.count)
+                    if let base = raw.baseAddress, raw.count > 0 {
+                        _ = memset_s(base, raw.count, 0, raw.count)
+                    }
                 }
             }
         }

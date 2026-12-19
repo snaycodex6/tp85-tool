@@ -427,4 +427,48 @@ func computerWiFiTests() {
         _ = try data(result, "refused")
         try check(f.guardStates == [true, false] && !String(describing: result).contains("simulation-123"))
     }
+    test("Signal Mac : priorité au 2,4 GHz, alerte 5 GHz seul, hors portée, aucune fuite BSSID") {
+        let ssid = "  Boutique  "
+        let bytes = Data(ssid.utf8)
+        let r2 = WiFiRadio(bytes: bytes, bssid: "02:00:00:00:00:11", security: [.wpa2Personal],
+                           band2GHz: true, rssi: -64, noise: -94, channel: 6, band: "2.4")
+        let r2Weak = WiFiRadio(bytes: bytes, bssid: "02:00:00:00:00:12", security: [.wpa2Personal],
+                               band2GHz: true, rssi: -78, noise: -95, channel: 11, band: "2.4")
+        let r5 = WiFiRadio(bytes: bytes, bssid: "02:00:00:00:00:13", security: [.wpa2Personal],
+                           band2GHz: false, rssi: -48, noise: -92, channel: 36, band: "5")
+        let mixed = WiFiRadio.signalSummary(for: ssid, radios: [r2Weak, r5, r2], connected: true)
+        try check(mixed["found"] as? Bool == true && mixed["found_2ghz"] as? Bool == true)
+        try check(mixed["rssi"] as? Int == -64 && mixed["snr"] as? Int == 30 && mixed["channel"] as? Int == 6)
+        try check(mixed["rating"] as? String == "good" && mixed["quality"] as? Int == 72)
+        try check(mixed["ap_count"] as? Int == 3 && mixed["ap_count_2ghz"] as? Int == 2)
+        try check(mixed["best_other_band"] as? String == "5" && mixed["best_other_rssi"] as? Int == -48)
+        try check(!String(describing: mixed).contains("02:00:00:00:00"))
+
+        let only5 = WiFiRadio.signalSummary(for: ssid, radios: [r5])
+        try check(only5["found"] as? Bool == true && only5["found_2ghz"] as? Bool == false && only5.text("band") == "5")
+
+        let absent = WiFiRadio.signalSummary(for: ssid, radios: [])
+        try check(absent["found"] as? Bool == false && absent["rating"] as? String == "absent" && absent["quality"] as? Int == 0)
+
+        let liveOnly = WiFiRadio.signalSummary(for: ssid, radios: [], connected: true, liveRSSI: -52, liveNoise: -90, liveChannel: 1, liveBand: "2.4")
+        try check(liveOnly["found"] as? Bool == true && liveOnly["rating"] as? String == "excellent" && liveOnly["rssi"] as? Int == -52)
+
+        var active = true, permitted = false, calls = 0
+        let cw = ComputerWiFi(signal: { requested in
+            calls += 1
+            return WiFiRadio.signalSummary(for: requested, radios: [r2])
+        })
+        let win = ComputerWiFi.Window(generation: 1, elapsed: { .seconds(0) }, valid: { active },
+                                      requestAccess: { permitted }, confirm: { _, _ in false }, writing: { _ in false })
+        _ = try data(cw.measureSignal(["action": "computer_wifi_signal", "ssid": ""], window: win), "invalid")
+        _ = try data(cw.measureSignal(["action": "computer_wifi_signal", "ssid": "ok", "extra": "x"], window: win), "invalid")
+        _ = try data(cw.measureSignal(["action": "computer_wifi_signal", "ssid": ssid], window: win), "computer_wifi")
+        try check(calls == 0)
+        permitted = true
+        let ok = try data(cw.measureSignal(["action": "computer_wifi_signal", "ssid": ssid], window: win))
+        try check(calls == 1 && ok["found_2ghz"] as? Bool == true)
+        active = false
+        _ = try data(cw.measureSignal(["action": "computer_wifi_signal", "ssid": ssid], window: win), "cancelled")
+        try check(calls == 1)
+    }
 }

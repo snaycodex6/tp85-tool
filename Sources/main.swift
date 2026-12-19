@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
         switch body.text("action") {
-        case "computer_wifi_preview", "computer_wifi_apply", "computer_wifi_networks":
+        case "computer_wifi_preview", "computer_wifi_apply", "computer_wifi_networks", "computer_wifi_signal":
             shareWiFi(body, reply: replyHandler)
         case "copy":
             let pasteboard = NSPasteboard.general
@@ -128,7 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func shareWiFi(_ body: Object, reply: @escaping (Any?, String?) -> Void) {
         let start = ContinuousClock.now
-        let listing = body.text("action") == "computer_wifi_networks"
+        let isSignal = body.text("action") == "computer_wifi_signal"
+        let listing = body.text("action") == "computer_wifi_networks" || isSignal
         let token = generation
         let deadline = SharingDeadline(elapsed: { start.duration(to: .now) })
         let pageValid = { [self] in
@@ -180,7 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                         return self.sharing.beginWrite(otherWrite: self.writing)
                     }
                 })
-            let result = computerWiFi.run(body, service: service, window: context)
+            let result = isSignal
+                ? computerWiFi.measureSignal(body, window: context)
+                : computerWiFi.run(body, service: service, window: context)
             DispatchQueue.main.async {
                 self.sharing.finish()
                 reply(result, nil)

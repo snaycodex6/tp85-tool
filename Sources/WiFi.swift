@@ -63,7 +63,7 @@ struct WiFiPlan {
         let prefix = ap ? "wifi_ap_" : "wifi_sta_"
         var settings = [("wifi_mode", ap ? "2" : "1"), (prefix + "name", ssid)]
         if ap {
-            let ip = body.text("ip_ap", "192.168.1.1")
+            let ip = body.text("ip_ap", "192.168.1.1").trimmingCharacters(in: .whitespacesAndNewlines)
             guard validIPv4(ip) else { throw Issue("Adresse IP du point d’accès invalide.") }
             guard let channel = Int(body.text("channel", "6")), (1...11).contains(channel)
             else { throw Issue("Choisissez un canal de 1 à 11.") }
@@ -236,19 +236,18 @@ extension Printer {
             let token = scanAuth(value)
             return ["WPA", "OPEN", "SHARED", "WEP", "OWE"].contains(where: token.hasPrefix)
         }
-        // The usual HPRT format has an initial field (index or address).
-        // Also accept name/security rows, including a numeric network name.
-        let addressOrSignal = columns.count > 3 && securityColumn(columns[3]) &&
-            (validMAC(columns[2]) || Int(columns[2]) != nil)
-        let openWithCipher = columns.count > 2 && scanAuth(columns[1]) == "OPEN" &&
-            ["NONE", "WEP"].contains(columns[2].trimmingCharacters(in: .whitespaces).uppercased()) &&
-            Int(columns[0]) == nil && !validMAC(columns[0])
-        let indexed = columns.count > 2 && !openWithCipher &&
-            (addressOrSignal || securityColumn(columns[2]) || !securityColumn(columns[1]))
-        let index = indexed ? 1 : 0
-        guard columns.count > index + 1 else { return nil }
         // Quoted names may contain the delimiter. Bare tab-separated names
         // retain all spaces, including leading and trailing spaces.
+        // Detect indexing first, unquote the SSID column, then check MAC/signal shift.
+        let unquotedOpenWithCipher = columns.count > 2 && scanAuth(columns[1]) == "OPEN" &&
+            ["NONE", "WEP"].contains(columns[2].trimmingCharacters(in: .whitespaces).uppercased()) &&
+            Int(columns[0]) == nil && !validMAC(columns[0])
+        let preAddressOrSignal = columns.count > 3 && securityColumn(columns[3]) &&
+            (validMAC(columns[2]) || Int(columns[2]) != nil)
+        let indexed = columns.count > 2 && !unquotedOpenWithCipher &&
+            (preAddressOrSignal || securityColumn(columns[2]) || !securityColumn(columns[1]))
+        let index = indexed ? 1 : 0
+        guard columns.count > index + 1 else { return nil }
         if delimiter != "\t" && columns[index].hasPrefix("\"") {
             guard let end = columns.indices.first(where: { $0 >= index && columns[$0].hasSuffix("\"") &&
                 ($0 > index || columns[$0].count > 1) }),
@@ -256,17 +255,20 @@ extension Printer {
             let quoted = columns[index...end].joined(separator: String(delimiter))
             columns.replaceSubrange(index...end, with: [String(quoted.dropFirst().dropLast())])
         }
+        let addressOrSignal = columns.count > index + 2 && securityColumn(columns[index + 2]) &&
+            (validMAC(columns[index + 1]) || Int(columns[index + 1]) != nil)
         let name = columns[index]
         let authIndex = index + 1 + (addressOrSignal ? 1 : 0)
         guard authIndex < columns.count else { return nil }
         let auth = columns[authIndex].trimmingCharacters(in: .whitespaces)
         var security = scanAuth(auth)
-        if security == "OPEN", columns.count > authIndex + 1, columns[authIndex + 1].uppercased() == "WEP" {
+        if security == "OPEN", columns.count > authIndex + 1,
+           columns[authIndex + 1].trimmingCharacters(in: .whitespaces).uppercased() == "WEP" {
             security = "SHARED"
         }
         guard !name.trimmingCharacters(in: .whitespaces).isEmpty, name.utf8.count <= 32,
               !security.isEmpty, !["SSID", "AUTH", "AUTHMODE", "SECURITY", "AUTHENTICATION"].contains(security),
-              !columns.prefix(2).contains(where: { $0.uppercased() == "SSID" }) || securityColumn(auth),
+              !columns.prefix(2).contains(where: { $0.trimmingCharacters(in: .whitespaces).uppercased() == "SSID" }) || securityColumn(auth),
               (indexed && delimiter == "\t") || securityColumn(auth)
         else { return nil }
         return ["ssid": name, "auth": auth, "security": security, "extra": columns.dropFirst(authIndex + 1).joined(separator: " ")]

@@ -50,6 +50,7 @@ const labels = {
   test: 'Ticket de test', config_page: 'Page de configuration', info: 'Diagnostic',
   wifi: 'Configuration Wi-Fi', ap: 'Point d’accès', wifi_default: 'Réinitialisation Wi-Fi',
   verify: 'Vérification des réglages', identify: 'Contrôle réseau', discover: 'Recherche Bonjour',
+  computer_wifi_signal: 'Mesure du signal Wi-Fi',
   raw_get: 'Lecture manuelle', raw_set: 'Écriture manuelle', raw_do: 'Commande manuelle'
 };
 const names = {
@@ -125,6 +126,8 @@ function lock() {
   if (blocked || !hasModule()) for (const id of ['scan', 'save', 'show-list', 'save-ap']) $(id).disabled = true;
   $('check-network').disabled = !enabled;
   show('computer-wifi', canShareWiFi());
+  $('check-signal-form').disabled = state.busy || !bridge || !validSSID(signalCandidate(true));
+  $('check-signal').disabled = state.busy || !bridge;
   $('switch-interface').disabled = !enabled || state.mode !== 'usb' || !state.status?.interface;
   $('verify').disabled = state.busy;
   $('back').disabled = state.busy;
@@ -174,6 +177,7 @@ function renderLinks(s) {
   text('bt-name', hasName ? btName : '');
   show('bt-line', !!hasName);
   show('test-link', !!canCheckNetwork(s));
+  show('check-signal', !!(s?.mode === 'client' && s.readOK && validSSID(s.ssid)));
 }
 function render(hint = '', phase = '') {
   const s = state.status, usb = state.mode === 'usb';
@@ -358,7 +362,7 @@ async function poll(force = false) {
 
 const dialog = $('dialog');
 function panel(id, title, body = '') {
-  for (const name of ['confirm', 'networks', 'network', 'log-view', 'diagnostic']) show(name, name === id);
+  for (const name of ['confirm', 'networks', 'network', 'log-view', 'diagnostic', 'signal-view']) show(name, name === id);
   text('dialog-title', title);
   text('dialog-body', body);
   dialog.returnValue = '';
@@ -371,7 +375,10 @@ function confirmAction(title, body, accept = 'Confirmer', destructive = false) {
   $('cancel').focus();
   return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), { once: true }));
 }
-$('close').onclick = $('cancel').onclick = () => dialog.close();
+$('close').onclick = $('cancel').onclick = () => {
+  stopSignalLive();
+  dialog.close();
+};
 $('accept').onclick = () => dialog.close('accept');
 $('dismiss').onclick = () => notice();
 $('usb').onclick = () => {
@@ -394,6 +401,7 @@ $('clear-log').onclick = () => {
   text('log', 'Journal effacé.');
 };
 async function copy(value, button) {
+  if (!value) return toast('Rien à copier.');
   try {
     await request('copy', { text: value });
     if (button) {
@@ -502,7 +510,10 @@ $('sta').oninput = () => {
   state.manualChoice = true;
   show('validation', false);
 };
-$('ssid').addEventListener('input', () => show('scan-note', false));
+$('ssid').addEventListener('input', () => {
+  show('scan-note', false);
+  $('check-signal-form').disabled = state.busy || !bridge || !validSSID(signalCandidate(true));
+});
 $('ap').oninput = () => show('ap-error', false);
 
 function progress(title, message) {
@@ -853,7 +864,7 @@ async function useComputerWiFi(replace = false) {
   await task(async () => {
     const network = await computerWiFiPreview();
     const { ssid, auth, encry } = network;
-    if (!replace && state.status.mode === 'client' && state.status.ssid === ssid) {
+    if (!replace && state.status?.mode === 'client' && state.status.ssid === ssid) {
       progress('Vérification de la connexion', 'Ce réseau est déjà enregistré. Contrôle de l’imprimante en Wi-Fi…');
       const current = await printer('status', { links: true });
       setStatus(current);
@@ -873,7 +884,7 @@ async function useComputerWiFi(replace = false) {
       return;
     }
     const preview = '« ' + ssid + ' » · ' + (network.confirmWPA2 ? 'WPA2 à confirmer' : security[auth]) + ' · DHCP';
-    if (state.status.interface === 'eth') {
+    if (state.status?.interface === 'eth') {
       if (!await askSwitch('wifi', '\n\nRéseau ' + preview +
         (network.confirmWPA2 ? '. Vérifiez que le réseau accepte WPA2 en 2,4 GHz avant de continuer' : '') +
         '. Le Wi-Fi restera actif même si vous annulez ensuite le partage.')) return;
@@ -917,19 +928,19 @@ function submit(ap) {
     return errorAt(errorId, 'Saisissez une adresse IP fixe.', 'static-ip');
   }
   task(async () => {
-    try { await request(ap ? 'validate_ap' : 'validate_wifi', data); }
-    catch (error) { return errorAt(errorId, error.message); }
-    show(errorId, false);
-    const needsSwitch = state.status.interface === 'eth';
-    const target = ap ? 'Créer le point d’accès « ' + data.ssid + ' »' : 'Rejoindre « ' + data.ssid + ' »';
-    const warning = [];
-    if (needsSwitch) warning.push('La connexion Ethernet sera désactivée et l’imprimante redémarrera.');
-    if (data.auth === 'OPEN') warning.push('Ce réseau ouvert ne demande aucun mot de passe.');
-    if (state.mode === 'net') warning.push('Sur le réseau local, ces réglages sont envoyés en clair. Préférez l’USB pour le mot de passe.');
-    warning.push('Ces réglages remplaceront la configuration Wi-Fi actuelle.' + (state.mode === 'usb' ? ' Laissez le câble USB branché.' : ' La connexion réseau peut être interrompue.'));
-    if (!await confirmAction(target + ' ?', warning.join('\n\n'), needsSwitch ? 'Activer et enregistrer' : 'Enregistrer')) return;
-    resetSecrets();
     try {
+      try { await request(ap ? 'validate_ap' : 'validate_wifi', data); }
+      catch (error) { return errorAt(errorId, error.message); }
+      show(errorId, false);
+      const needsSwitch = state.status?.interface === 'eth';
+      const target = ap ? 'Créer le point d’accès « ' + data.ssid + ' »' : 'Rejoindre « ' + data.ssid + ' »';
+      const warning = [];
+      if (needsSwitch) warning.push('La connexion Ethernet sera désactivée et l’imprimante redémarrera.');
+      if (data.auth === 'OPEN') warning.push('Ce réseau ouvert ne demande aucun mot de passe.');
+      if (state.mode === 'net') warning.push('Sur le réseau local, ces réglages sont envoyés en clair. Préférez l’USB pour le mot de passe.');
+      warning.push('Ces réglages remplaceront la configuration Wi-Fi actuelle.' + (state.mode === 'usb' ? ' Laissez le câble USB branché.' : ' La connexion réseau peut être interrompue.'));
+      if (!await confirmAction(target + ' ?', warning.join('\n\n'), needsSwitch ? 'Activer et enregistrer' : 'Enregistrer')) return;
+      resetSecrets();
       await withWriting(async () => {
         if (needsSwitch) await switchInterface('wifi');
         progress('Enregistrement en cours', 'Les paramètres sont envoyés à l’imprimante.');
@@ -973,6 +984,179 @@ $('test-link').onclick = $('check-network').onclick = event => task(async () => 
     button.textContent = label;
     renderLinks(s);
   }
+});
+
+const signalState = { ssid: '', timer: null, live: false, pending: false, run: 0 };
+const signalMeta = {
+  excellent: { label: 'Signal excellent', bars: 4, tone: 'good', hint: 'Emplacement idéal pour l’imprimante.' },
+  good: { label: 'Bon signal', bars: 3, tone: 'good', hint: 'Portée fiable pour une imprimante ticket.' },
+  fair: { label: 'Signal moyen', bars: 2, tone: 'warn', hint: 'Utilisable, mais des coupures restent possibles en cas d’obstacle ou d’interférences.' },
+  weak: { label: 'Signal faible', bars: 1, tone: 'bad', hint: 'Portée limite. Rapprochez l’imprimante du routeur ou ajoutez un répéteur 2,4 GHz.' },
+  very_weak: { label: 'Signal très faible', bars: 1, tone: 'bad', hint: 'Signal insuffisant pour une liaison stable. Rapprochez l’imprimante de la borne.' },
+  absent: { label: 'Hors de portée', bars: 0, tone: 'bad', hint: 'Ce réseau n’est pas détecté depuis la position actuelle de l’ordinateur. Vérifiez qu’il est actif en 2,4 GHz.' }
+};
+function printerConfiguredSSID() {
+  return state.status?.mode === 'client' && state.status.readOK && validSSID(state.status.ssid) ? state.status.ssid : '';
+}
+function signalCandidate(preferForm = false) {
+  const formSSID = $('ssid').value;
+  const printerSSID = printerConfiguredSSID();
+  if (preferForm) return validSSID(formSSID) ? formSSID : printerSSID;
+  return printerSSID || (validSSID(formSSID) ? formSSID : '');
+}
+function stopSignalLive() {
+  signalState.live = false;
+  signalState.run++;
+  if (signalState.timer) {
+    clearTimeout(signalState.timer);
+    signalState.timer = null;
+  }
+  $('signal-live').setAttribute('aria-pressed', 'false');
+  text('signal-live', 'Suivre en direct');
+}
+function updateSignalHeader() {
+  const printerSSID = printerConfiguredSSID();
+  const formSSID = validSSID($('ssid').value) ? $('ssid').value : '';
+  text('signal-ssid', signalState.ssid);
+  text('signal-origin', printerSSID && signalState.ssid === printerSSID
+    ? 'Configuré sur l’imprimante' : 'Réseau saisi dans le formulaire');
+  const alt = printerSSID && formSSID && printerSSID !== formSSID
+    ? (signalState.ssid === printerSSID ? formSSID : printerSSID) : '';
+  show('signal-switch', !!alt);
+  if (alt) {
+    text('signal-switch', alt === printerSSID ? 'Tester l’imprimante' : 'Tester le champ');
+    $('signal-switch').onclick = () => {
+      stopSignalLive();
+      signalState.ssid = alt;
+      updateSignalHeader();
+      measureSignal();
+    };
+  }
+}
+function renderSignal(data) {
+  const meta = signalMeta[data.rating] || signalMeta.absent;
+  const found = !!data.found;
+  const onlyOtherBand = found && data.found_2ghz === false && data.band && data.band !== '2.4';
+  const heroTone = onlyOtherBand ? 'warn' : meta.tone;
+  $('signal-hero').className = 'signal-hero ' + heroTone;
+  const bars = $('signal-bars').querySelectorAll('span');
+  bars.forEach((bar, index) => bar.classList.toggle('on', index < meta.bars));
+  text('signal-rating', meta.label);
+  const parts = [];
+  if (found && Number.isFinite(data.quality)) parts.push(data.quality + ' %');
+  if (found && Number.isFinite(data.rssi)) parts.push(data.rssi + ' dBm');
+  if (!found) parts.push('Aucune borne détectée');
+  text('signal-metrics', parts.join(' · '));
+
+  const compat = $('signal-compat');
+  if (!found) {
+    compat.className = 'signal-compat bad';
+    text('signal-compat', 'Réseau non capté à cette position.');
+  } else if (data.found_2ghz === true) {
+    compat.className = 'signal-compat good';
+    text('signal-compat', 'Disponible en 2,4 GHz (compatible avec l’imprimante).');
+  } else if (onlyOtherBand) {
+    compat.className = 'signal-compat warn';
+    text('signal-compat', 'Détecté uniquement en ' + data.band + ' GHz. L’imprimante nécessite du 2,4 GHz.');
+  } else {
+    compat.className = 'signal-compat warn';
+    text('signal-compat', 'Bande non précisée. Vérifiez que le réseau est actif en 2,4 GHz.');
+  }
+  show('signal-compat', true);
+
+  const details = [];
+  const addDetail = (label, value) => {
+    const rowEl = document.createElement('div');
+    const term = document.createElement('dt');
+    const desc = document.createElement('dd');
+    term.textContent = label;
+    desc.textContent = value;
+    rowEl.append(term, desc);
+    details.push(rowEl);
+  };
+  if (found && data.band) addDetail('Bande', data.band.replace('.', ',') + ' GHz');
+  if (found && Number.isFinite(data.channel)) addDetail('Canal', String(data.channel));
+  if (found && Number.isFinite(data.rssi)) addDetail('Puissance', data.rssi + ' dBm');
+  if (found && Number.isFinite(data.snr)) addDetail('Signal / bruit', data.snr + ' dB');
+  if (found && Number.isFinite(data.ap_count)) {
+    const count2 = Number.isFinite(data.ap_count_2ghz) ? data.ap_count_2ghz : 0;
+    addDetail('Bornes détectées', data.ap_count + (data.band && count2 > 0 ? ' (dont ' + count2 + ' en 2,4 GHz)' : ''));
+  }
+  addDetail('Cet ordinateur', data.connected ? 'Connecté à ce réseau' : 'Non connecté à ce réseau');
+  if (data.best_other_band && Number.isFinite(data.best_other_rssi)) {
+    addDetail('Autre bande détectée', data.best_other_band.replace('.', ',') + ' GHz (' + data.best_other_rssi + ' dBm)');
+  }
+  if (data.measured_at) addDetail('Dernière mesure', data.measured_at);
+  $('signal-details').replaceChildren(...details);
+  text('signal-hint', onlyOtherBand
+    ? 'L’ordinateur capte ce réseau uniquement sur une bande incompatible. Activez la bande 2,4 GHz sur le routeur ou choisissez un réseau 2,4 GHz.'
+    : meta.hint);
+}
+async function measureSignal() {
+  if (!bridge || signalState.pending || !validSSID(signalState.ssid)) return;
+  const runId = signalState.run;
+  const target = signalState.ssid;
+  signalState.pending = true;
+  $('signal-refresh').disabled = true;
+  $('signal-refresh').classList.add('spinning');
+  show('signal-error', false);
+  try {
+    const data = await request('computer_wifi_signal', { ssid: target });
+    if (runId !== signalState.run || !dialog.open || $('signal-view').hidden || signalState.ssid !== target) return;
+    renderSignal(data);
+  } catch (error) {
+    if (runId !== signalState.run || !dialog.open || $('signal-view').hidden) return;
+    text('signal-error', error.message);
+    show('signal-error', true);
+    stopSignalLive();
+  } finally {
+    signalState.pending = false;
+    $('signal-refresh').disabled = false;
+    $('signal-refresh').classList.remove('spinning');
+    if (signalState.live && runId === signalState.run && dialog.open && !$('signal-view').hidden && !document.hidden) {
+      signalState.timer = setTimeout(() => {
+        signalState.timer = null;
+        if (signalState.live && dialog.open && !$('signal-view').hidden && !document.hidden) measureSignal();
+      }, 3000);
+    }
+  }
+}
+function openSignalDialog(preferForm = false) {
+  const ssid = signalCandidate(preferForm);
+  if (!validSSID(ssid)) return;
+  stopSignalLive();
+  signalState.ssid = ssid;
+  updateSignalHeader();
+  $('signal-hero').className = 'signal-hero';
+  $('signal-bars').querySelectorAll('span').forEach(bar => bar.classList.remove('on'));
+  text('signal-rating', 'Mesure en cours…');
+  text('signal-metrics', '');
+  show('signal-compat', false);
+  show('signal-error', false);
+  $('signal-details').replaceChildren();
+  text('signal-hint', 'Placez cet ordinateur près de l’imprimante pour estimer la réception Wi-Fi à cet endroit.');
+  panel('signal-view', 'Portée et signal Wi-Fi', 'Mesure réalisée depuis la carte Wi-Fi de cet ordinateur.');
+  measureSignal();
+}
+$('check-signal').onclick = () => openSignalDialog(false);
+$('check-signal-form').onclick = () => openSignalDialog(true);
+$('signal-refresh').onclick = () => {
+  if (signalState.timer) {
+    clearTimeout(signalState.timer);
+    signalState.timer = null;
+  }
+  measureSignal();
+};
+$('signal-live').onclick = () => {
+  if (signalState.live) return stopSignalLive();
+  signalState.live = true;
+  $('signal-live').setAttribute('aria-pressed', 'true');
+  text('signal-live', 'Arrêter le suivi');
+  if (!signalState.pending) measureSignal();
+};
+dialog.addEventListener('close', () => stopSignalLive());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && signalState.live) stopSignalLive();
 });
 function simple(action) {
   task(async () => {

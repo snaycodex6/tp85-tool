@@ -127,7 +127,8 @@ internal sealed class MainWindow : Form
                 args.Cancel = Unavailable || args.Uri != Page;
                 if (!args.Cancel)
                     currentDocument = new LocalDocument(args.NavigationId, check, () => new ComputerWifi(
-                        WindowsWifi.Current, WindowsWifi.ReadKey, Usb.Devices, device => new UsbTransport(device), Timing.SystemClock, WindowsWifi.Nearby));
+                        WindowsWifi.Current, WindowsWifi.ReadKey, Usb.Devices, device => new UsbTransport(device),
+                        Timing.SystemClock, WindowsWifi.Nearby, WindowsWifi.Signal));
             };
             web.ContentLoading += (_, args) =>
             {
@@ -242,17 +243,27 @@ internal sealed class MainWindow : Form
                     reply = new(true, new { });
                     break;
                 case "computer_wifi_preview": case "computer_wifi_apply": case "computer_wifi_networks":
-                    bool listing = body.Text("action") == "computer_wifi_networks";
+                case "computer_wifi_signal":
+                    bool isSignal = body.Text("action") == "computer_wifi_signal";
+                    bool listing = body.Text("action") == "computer_wifi_networks" || isSignal;
                     bool Local() => TP85.WindowState.StillLocal(Current, () => view.CoreWebView2?.Source == Page);
                     bool Ready() => Local() && Form.ActiveForm == this;
                     bool Valid() => listing ? Local() && Visible && WindowState != FormWindowState.Minimized : Ready();
+                    bool SafeInvoke(Func<bool> action)
+                    {
+                        if (!IsHandleCreated || IsDisposed) return false;
+                        try { return (bool)Invoke(action); }
+                        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException) { return false; }
+                    }
                     if (document.Wifi is not {} wifi || !Ready()) throw new Issue("Fenêtre inactive.", "cancelled");
                     if (writing) throw new Issue("Enregistrement en cours.", "busy");
                     var result = await state.ShareAsync(queue, Current, () =>
-                        Task.Run(() => wifi.Run(body, started,
-                            () => (bool)Invoke(Valid),
-                            (network, usb) => (bool)Invoke(() => Ready() && Environment.TickCount64 - started < 45000 && ConfirmWifi(network, usb)),
-                            active => Invoke(() => sharing = active && Current()))));
+                        Task.Run(() => isSignal
+                            ? wifi.MeasureSignal(body, started, () => SafeInvoke(Valid))
+                            : wifi.Run(body, started,
+                                () => SafeInvoke(Valid),
+                                (network, usb) => SafeInvoke(() => Ready() && Environment.TickCount64 - started < 45000 && ConfirmWifi(network, usb)),
+                                active => SafeInvoke(() => { sharing = active && Current(); return true; }))));
                     if (result == null) return;
                     reply = result;
                     break;

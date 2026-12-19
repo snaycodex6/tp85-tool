@@ -110,13 +110,25 @@ internal sealed class Simulation : ITransport
     {
         Mode = "eth";
         string wifiMode = "";
+        Dictionary<string, object?>? signalPreset = null;
         var sharing = new ComputerWifi(
             () => ActiveWifi.FromConnection(Guid.Empty, "Profil local", "  Boutique  "u8, true, false, 9, 4,
                 _ => wifiMode == "mixed"), _ => Sharing.Sentinel, Devices, _ => this, Clock,
             () => WindowsWifi.Suggestions([new WindowsWifi.AvailableNetwork {
                 Ssid = "  Boutique  "u8.ToArray(), Length = 12, BssType = 1, BssidCount = 1, Secure = 1,
                 Authentication = 7, Cipher = 4
-            }]));
+            }]),
+            ssid =>
+            {
+                if (signalPreset != null)
+                {
+                    var copy = new Dictionary<string, object?>(signalPreset) { ["ssid"] = ssid };
+                    return copy;
+                }
+                return WindowsWifi.SignalSummary(ssid, [
+                    new WindowsWifi.RadioSample("  Boutique  "u8.ToArray(), -62, 76, 6, "2.4")
+                ], connected: ssid == "  Boutique  ", liveQuality: 76, liveBand: "2.4", liveChannel: 6);
+            });
         while (Console.ReadLine() is { } line)
         {
             using var json = JsonDocument.Parse(line);
@@ -140,13 +152,28 @@ internal sealed class Simulation : ITransport
                 Saved["bt_name"] = request.Text("btName", Saved.GetValueOrDefault("bt_name", ""));
                 Saved["bt_status"] = request.Text("btStatus", Saved.GetValueOrDefault("bt_status", ""));
                 if (request.TryGetProperty("cipher", out var cipher)) Answers["wifi_sta_encry"] = cipher.GetString()!;
+                if (request.TryGetProperty("signal", out var signalEl))
+                {
+                    signalPreset = new Dictionary<string, object?>();
+                    foreach (var p in signalEl.EnumerateObject())
+                        signalPreset[p.Name] = p.Value.ValueKind switch
+                        {
+                            JsonValueKind.True => true,
+                            JsonValueKind.False => false,
+                            JsonValueKind.Number => p.Value.GetInt32(),
+                            JsonValueKind.String => p.Value.GetString(),
+                            _ => null
+                        };
+                }
                 reply = new(true, new { commands });
             }
             else if (action is "copy" or "writing") reply = new(true, new { });
             else
             {
                 if (action != "detect_usb") commands.Add(action);
-                reply = action.StartsWith("computer_wifi_", StringComparison.Ordinal)
+                reply = action == "computer_wifi_signal"
+                    ? sharing.MeasureSignal(request, Time, () => true)
+                    : action.StartsWith("computer_wifi_", StringComparison.Ordinal)
                     ? sharing.Run(request, Time, () => true, (_, _) => true, _ => { })
                     : Service.Run(request);
                 if (JsonSerializer.SerializeToElement(reply.data).Flag("pending")) { generation++; lost = 1; }

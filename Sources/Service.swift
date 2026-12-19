@@ -78,7 +78,7 @@ final class Service {
         let name = request.text("name")
         if action.hasPrefix("raw_") {
             try Printer.validateName(name)
-            if action == "raw_get" && ["password", "passphrase", "pwd", "key", "secret", "psk"].contains(where: { name.lowercased().contains($0) }) {
+            if action == "raw_get" && ["password", "passphrase", "pwd", "key", "secret", "psk", "token"].contains(where: { name.lowercased().contains($0) }) {
                 throw Issue("La lecture des mots de passe et des clés n’est pas disponible.")
             }
             if action == "raw_set" { try Printer.validateText(request.text("value"), label: "La valeur") }

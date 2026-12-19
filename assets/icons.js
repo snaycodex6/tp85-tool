@@ -21,7 +21,8 @@ const symbols = {
   check: 'm5 12 5 5L20 6',
   hotspot: 'M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M8 7a6.5 6.5 0 0 0 0 10m8-10a6.5 6.5 0 0 1 0 10M5 4a10.5 10.5 0 0 0 0 16M19 4a10.5 10.5 0 0 1 0 16',
   code: 'm8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16',
-  copy: 'M8 8h13v13H8zM15 5V3H3v12h2'
+  copy: 'M8 8h13v13H8zM15 5V3H3v12h2',
+  signal: 'M4 20v-4m5.3 4v-8m5.4 8V8M20 20V4'
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

@@ -68,7 +68,7 @@ internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDe
         if (action.StartsWith("raw_", StringComparison.Ordinal))
         {
             Settings.ValidateName(name);
-            string[] sensitive = ["password", "passphrase", "pwd", "key", "secret", "psk"];
+            string[] sensitive = ["password", "passphrase", "pwd", "key", "secret", "psk", "token"];
             if (action == "raw_get" && sensitive.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase)))
                 throw new Issue("La lecture des mots de passe et des clés n’est pas disponible.");
             if (action == "raw_set") Settings.ValidateText(body.Text("value"), "La valeur");

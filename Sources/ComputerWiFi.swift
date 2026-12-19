@@ -8,12 +8,21 @@ struct WiFiRadio {
     let bssid: String?
     let security: Set<CWSecurity>
     let band2GHz: Bool
+    let rssi: Int?
+    let noise: Int?
+    let channel: Int?
+    let band: String
 
-    init(bytes: Data, bssid: String?, security: Set<CWSecurity>, band2GHz: Bool) {
+    init(bytes: Data, bssid: String?, security: Set<CWSecurity>, band2GHz: Bool,
+         rssi: Int? = nil, noise: Int? = nil, channel: Int? = nil, band: String = "") {
         self.bytes = bytes
         self.bssid = bssid?.lowercased()
         self.security = security
         self.band2GHz = band2GHz
+        self.rssi = rssi
+        self.noise = noise
+        self.channel = channel
+        self.band = band.isEmpty ? (band2GHz ? "2.4" : "") : band
     }
 
     init?(_ network: CWNetwork) {
@@ -21,8 +30,20 @@ struct WiFiRadio {
         let modes: [CWSecurity] = [.none, .WEP, .dynamicWEP, .wpaPersonal, .wpaPersonalMixed, .wpa2Personal,
             .personal, .wpa3Personal, .wpa3Transition, .enterprise, .wpaEnterprise, .wpaEnterpriseMixed,
             .wpa2Enterprise, .wpa3Enterprise, .OWE, .oweTransition]
+        let channelBand = network.wlanChannel?.channelBand
+        let bandName: String
+        switch channelBand {
+        case .band2GHz: bandName = "2.4"
+        case .band5GHz: bandName = "5"
+        case .band6GHz: bandName = "6"
+        default: bandName = ""
+        }
         self.init(bytes: bytes, bssid: network.bssid, security: Set(modes.filter(network.supportsSecurity)),
-                  band2GHz: network.wlanChannel?.channelBand == .band2GHz)
+                  band2GHz: channelBand == .band2GHz,
+                  rssi: network.rssiValue != 0 ? network.rssiValue : nil,
+                  noise: network.noiseMeasurement != 0 ? network.noiseMeasurement : nil,
+                  channel: network.wlanChannel?.channelNumber,
+                  band: bandName)
     }
 
     var personalMode: CWSecurity? {
@@ -63,6 +84,129 @@ struct WiFiRadio {
             networks.append(row)
         }
         return networks.sorted { $0.text("ssid") < $1.text("ssid") }
+    }
+
+    static func quality(fromRSSI rssi: Int) -> Int {
+        min(100, max(0, 2 * (rssi + 100)))
+    }
+
+    static func rating(found: Bool, rssi: Int?, quality: Int) -> String {
+        guard found else { return "absent" }
+        if let rssi {
+            if rssi >= -55 { return "excellent" }
+            if rssi >= -67 { return "good" }
+            if rssi >= -75 { return "fair" }
+            if rssi >= -85 { return "weak" }
+            return "very_weak"
+        }
+        if quality >= 90 { return "excellent" }
+        if quality >= 66 { return "good" }
+        if quality >= 50 { return "fair" }
+        if quality >= 30 { return "weak" }
+        return "very_weak"
+    }
+
+    /// Never expose BSSIDs or credentials. Prefer the strongest 2.4 GHz AP since
+    /// TP85 / TP90 printers only support 2.4 GHz.
+    static func signalSummary(for ssid: String, radios: [WiFiRadio], connected: Bool = false,
+                              liveRSSI: Int? = nil, liveNoise: Int? = nil,
+                              liveChannel: Int? = nil, liveBand: String = "") -> Object {
+        let target = Data(ssid.utf8)
+        let matching = radios.filter { $0.bytes == target }
+        let on2GHz = matching.filter { $0.band2GHz }
+        let others = matching.filter { !$0.band2GHz }
+        func strongest(_ list: [WiFiRadio]) -> WiFiRadio? {
+            list.max { ($0.rssi ?? Int.min) < ($1.rssi ?? Int.min) }
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        var result: Object = [
+            "ssid": ssid,
+            "connected": connected,
+            "ap_count": matching.count,
+            "ap_count_2ghz": on2GHz.count,
+            "measured_at": formatter.string(from: Date())
+        ]
+        if let best = strongest(on2GHz) ?? strongest(others) {
+            let found2GHz = !on2GHz.isEmpty
+            let rssi = best.rssi ?? (connected && best.band == liveBand ? liveRSSI : nil)
+            let noise = best.noise ?? (connected && best.band == liveBand ? liveNoise : nil)
+            let quality = rssi.map(Self.quality(fromRSSI:)) ?? 0
+            result["found"] = true
+            result["found_2ghz"] = found2GHz
+            result["quality"] = quality
+            result["rating"] = Self.rating(found: true, rssi: rssi, quality: quality)
+            result["band"] = best.band
+            if let rssi { result["rssi"] = rssi }
+            if let noise {
+                result["noise"] = noise
+                if let rssi { result["snr"] = rssi - noise }
+            }
+            if let channel = best.channel { result["channel"] = channel }
+            if found2GHz, let other = strongest(others), !other.band.isEmpty {
+                result["best_other_band"] = other.band
+                if let otherRSSI = other.rssi {
+                    result["best_other_rssi"] = otherRSSI
+                    result["best_other_quality"] = Self.quality(fromRSSI: otherRSSI)
+                }
+            }
+            return result
+        }
+        if connected, let liveRSSI {
+            let quality = Self.quality(fromRSSI: liveRSSI)
+            result["found"] = true
+            result["found_2ghz"] = liveBand == "2.4"
+            result["quality"] = quality
+            result["rating"] = Self.rating(found: true, rssi: liveRSSI, quality: quality)
+            result["band"] = liveBand
+            result["rssi"] = liveRSSI
+            result["ap_count"] = 1
+            result["ap_count_2ghz"] = liveBand == "2.4" ? 1 : 0
+            if let liveNoise {
+                result["noise"] = liveNoise
+                result["snr"] = liveRSSI - liveNoise
+            }
+            if let liveChannel { result["channel"] = liveChannel }
+            return result
+        }
+        result["found"] = false
+        result["found_2ghz"] = false
+        result["quality"] = 0
+        result["rating"] = "absent"
+        result["band"] = ""
+        return result
+    }
+
+    static func measureSignal(for ssid: String) throws -> Object {
+        guard let wifi = CWWiFiClient.shared().interface(), wifi.powerOn() else {
+            throw Issue("Activez le Wi-Fi du Mac pour mesurer le signal à proximité.", "computer_wifi")
+        }
+        let target = Data(ssid.utf8)
+        let connected = wifi.ssidData() == target
+        let liveRSSI = connected && wifi.rssiValue() != 0 ? wifi.rssiValue() : nil
+        let liveNoise = connected && wifi.noiseMeasurement() != 0 ? wifi.noiseMeasurement() : nil
+        let liveChannel = connected ? wifi.wlanChannel()?.channelNumber : nil
+        let liveBand: String
+        switch connected ? wifi.wlanChannel()?.channelBand : nil {
+        case .band2GHz: liveBand = "2.4"
+        case .band5GHz: liveBand = "5"
+        case .band6GHz: liveBand = "6"
+        default: liveBand = ""
+        }
+        let radios: [WiFiRadio]
+        do {
+            radios = try wifi.scanForNetworks(withSSID: target).compactMap(WiFiRadio.init)
+        } catch {
+            let cached = (wifi.cachedScanResults() ?? []).compactMap(WiFiRadio.init).filter { $0.bytes == target }
+            if !cached.isEmpty || connected {
+                radios = cached
+            } else {
+                throw Issue("Le Mac n’a pas pu mesurer le signal Wi-Fi à proximité.", "computer_wifi")
+            }
+        }
+        return signalSummary(for: ssid, radios: radios, connected: connected,
+                             liveRSSI: liveRSSI, liveNoise: liveNoise,
+                             liveChannel: liveChannel, liveBand: liveBand)
     }
 }
 
@@ -183,13 +327,16 @@ final class ComputerWiFi {
     private var preview: (network: ActiveWiFi, id: String, session: String, generation: Int)?
     private let current: (ActiveWiFi?) throws -> ActiveWiFi
     private let nearby: () throws -> [WiFiRadio]
+    private let signal: (String) throws -> Object
     private let password: ((ActiveWiFi) -> String?)?
 
     init(current: @escaping (ActiveWiFi?) throws -> ActiveWiFi = ActiveWiFi.current,
          nearby: @escaping () throws -> [WiFiRadio] = WiFiRadio.nearby,
+         signal: @escaping (String) throws -> Object = WiFiRadio.measureSignal,
          password: ((ActiveWiFi) -> String?)? = nil) {
         self.current = current
         self.nearby = nearby
+        self.signal = signal
         self.password = password
     }
 
@@ -215,6 +362,35 @@ final class ComputerWiFi {
             throw Issue("Le Mac n’a pas autorisé la lecture de la clé Wi-Fi. Le réseau est prérempli. Saisissez son mot de passe.", "wifi_key")
         }
         throw missing
+    }
+
+    func measureSignal(_ body: Object, window: Window) -> Object {
+        do {
+            let allowed = Set(["action", "ssid", "verbose"])
+            guard body["action"] as? String == "computer_wifi_signal",
+                  Set(body.keys).isSubset(of: allowed),
+                  let ssid = body["ssid"] as? String,
+                  !ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Issue("Indiquez le nom du réseau Wi-Fi à mesurer.", "invalid")
+            }
+            try Printer.validateText(ssid, label: "Le nom du réseau", limit: 32)
+            let cancelled = Issue("Mesure annulée ou expirée.", "cancelled")
+            func checkValid() throws {
+                guard window.valid(), window.elapsed() < .seconds(45) else { throw cancelled }
+            }
+            try checkValid()
+            let authorized = window.requestAccess()
+            try checkValid()
+            guard authorized else {
+                throw Issue("Pour mesurer le signal Wi-Fi, autorisez la localisation de TP85 Tool dans Réglages Système.", "computer_wifi")
+            }
+            let result = try signal(ssid)
+            try checkValid()
+            return ["ok": true, "data": result]
+        } catch {
+            let issue = error as? Issue ?? Issue("Impossible de mesurer le signal Wi-Fi.", "computer_wifi")
+            return ["ok": false, "data": ["code": issue.code, "error": issue.message]]
+        }
     }
 
     func run(_ body: Object, service: Service, window: Window) -> Object {

@@ -34,6 +34,7 @@
           <div><dt>Nº de série</dt><dd id="serial">—</dd></div>
         </dl>
         <button id="test-link" class="plain" data-connected hidden>Tester la connexion Wi-Fi</button>
+        <button id="check-signal" class="plain" hidden><i data-icon="signal"></i>Portée du Wi-Fi</button>
         <p id="device-hint" hidden></p>
       </div>
       <div class="device-actions">
@@ -72,7 +73,10 @@
             <div class="field">
               <div class="label-bar">
                 <label for="ssid">Réseau Wi-Fi</label>
-                <button type="button" class="plain" id="scan" data-connected><i data-icon="scan"></i>Rechercher</button>
+                <div class="label-actions">
+                  <button type="button" class="plain" id="check-signal-form" title="Mesurer la portée et le signal depuis la position actuelle de cet ordinateur"><i data-icon="signal"></i>Portée</button>
+                  <button type="button" class="plain" id="scan" data-connected><i data-icon="scan"></i>Rechercher</button>
+                </div>
               </div>
               <div class="input-group">
                 <i data-icon="wifi"></i>
@@ -215,6 +219,30 @@
     </div>
     <div id="networks" hidden></div>
     <dl id="diagnostic" hidden></dl>
+    <div id="signal-view" hidden>
+      <div class="signal-target">
+        <div>
+          <strong id="signal-ssid"></strong>
+          <small id="signal-origin"></small>
+        </div>
+        <button type="button" class="plain" id="signal-switch" hidden></button>
+      </div>
+      <div class="signal-hero" id="signal-hero">
+        <div class="signal-bars" id="signal-bars" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <div class="signal-summary">
+          <div id="signal-rating">Mesure en cours…</div>
+          <div id="signal-metrics"></div>
+        </div>
+      </div>
+      <div id="signal-compat" class="signal-compat" hidden></div>
+      <dl id="signal-details"></dl>
+      <p id="signal-hint" class="field-note"></p>
+      <p id="signal-error" class="validation" role="alert" hidden></p>
+      <div class="tool-row">
+        <button type="button" id="signal-live" aria-pressed="false">Suivre en direct</button>
+        <button type="button" id="signal-refresh" class="primary"><i data-icon="refresh"></i>Mesurer</button>
+      </div>
+    </div>
     <div id="log-view" hidden>
       <pre id="log" tabindex="0"></pre>
       <label class="inline"><input id="verbose" type="checkbox"> Détail des échanges, sans les valeurs</label>

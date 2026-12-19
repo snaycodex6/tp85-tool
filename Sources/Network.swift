@@ -170,6 +170,7 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
             var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             guard inet_ntop(AF_INET, &v4, &buffer, socklen_t(INET_ADDRSTRLEN)) != nil else { continue }
             let ip = String(cString: buffer)
+            guard (1...65535).contains(sender.port) else { continue }
             if !found.contains(where: { $0.text("ip") == ip }) {
                 found.append(["name": sender.name, "ip": ip, "port": sender.port])
             }

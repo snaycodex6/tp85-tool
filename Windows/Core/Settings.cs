@@ -116,7 +116,7 @@ internal static class Settings
         List<(string, string)> plan = [("wifi_mode", ap ? "2" : "1"), (prefix + "name", ssid)];
         if (ap)
         {
-            string ip = request.Text("ip_ap", "192.168.1.1");
+            string ip = request.Text("ip_ap", "192.168.1.1").Trim();
             if (!IPv4(ip)) throw new Issue("Adresse IP du point d’accès invalide.");
             if (!int.TryParse(request.Text("channel", "6"), out int channel) || channel is < 1 or > 11)
                 throw new Issue("Choisissez un canal de 1 à 11.");

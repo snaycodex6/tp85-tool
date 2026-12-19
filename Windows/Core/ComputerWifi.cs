@@ -54,7 +54,8 @@ internal sealed class LocalDocument(ulong navigationId, bool offline, Func<Compu
 // One instance per local document. Calls run serially on the printer worker.
 // A switch that reattaches the printer requires a fresh preview.
 internal sealed class ComputerWifi(Func<ActiveWifi> active, Func<ActiveWifi, string> readKey,
-    Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDevice, ITransport> open, Timing clock, Func<object> nearby)
+    Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDevice, ITransport> open, Timing clock, Func<object> nearby,
+    Func<string, object>? signal = null)
 {
     private (ActiveWifi Network, UsbDevice Device)? preview;
 
@@ -66,6 +67,33 @@ internal sealed class ComputerWifi(Func<ActiveWifi> active, Func<ActiveWifi, str
     private static Issue NetworkChanged() => new("Le réseau Wi-Fi actif a changé. Relancez l’aperçu.", "wifi_changed");
     private static Issue Cancelled() => new("Partage du Wi-Fi annulé ou expiré.", "cancelled");
     internal static Issue KeyUnavailable() => new("Clé indisponible dans Windows ou incompatible. Saisissez-la manuellement.", "wifi_key");
+
+    internal Reply MeasureSignal(JsonElement request, long started, Func<bool> available)
+    {
+        try
+        {
+            if (request.ValueKind != JsonValueKind.Object) throw new Issue("Indiquez le nom du réseau Wi-Fi à mesurer.", "invalid");
+            HashSet<string> allowed = ["action", "ssid", "verbose"];
+            foreach (var field in request.EnumerateObject())
+                if (!allowed.Remove(field.Name) || (field.Name == "verbose"
+                    ? field.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                    : field.Value.ValueKind != JsonValueKind.String))
+                    throw new Issue("Requête de mesure invalide.", "invalid");
+            if (request.Text("action") != "computer_wifi_signal")
+                throw new Issue("Requête de mesure invalide.", "invalid");
+            string ssid = request.Text("ssid");
+            if (string.IsNullOrWhiteSpace(ssid))
+                throw new Issue("Indiquez le nom du réseau Wi-Fi à mesurer.", "invalid");
+            Settings.ValidateText(ssid, "Le nom du réseau", 32);
+            if (!available() || clock.Now() - started >= 45000) throw Cancelled();
+            if (signal == null) throw new Issue("Mesure du signal Wi-Fi indisponible.", "computer_wifi");
+            var result = signal(ssid);
+            if (!available() || clock.Now() - started >= 45000) throw Cancelled();
+            return new(true, result);
+        }
+        catch (Issue error) { return Reply.Failure(error); }
+        catch (Exception) { return Reply.Failure(new Issue("Impossible de mesurer le signal Wi-Fi.", "computer_wifi")); }
+    }
 
     internal Reply Run(JsonElement request, long started, Func<bool> available,
                        Func<ActiveWifi, UsbDevice, bool> confirm, Action<bool> writing)

@@ -1,5 +1,30 @@
 # Journal des versions
 
+## 2.2.0 — 2026-12-19
+
+### Mesurer la portée et le signal Wi-Fi
+
+- Sur **macOS et Windows**, un nouveau bouton **Portée du Wi-Fi** (dans le panneau de gauche lorsqu’un réseau client est configuré sur l’imprimante) et un bouton **Portée** (à côté de **Rechercher** dans le formulaire Wi-Fi) permettent de mesurer le signal du réseau depuis la position actuelle de l’ordinateur.
+- La fenêtre affiche un indicateur à 4 barres, la note (excellent, bon, moyen, faible, très faible, hors de portée), le pourcentage, la puissance en dBm, la bande, le canal, le nombre de bornes détectées, l’état de connexion de l’ordinateur et le rapport signal/bruit sur Mac lorsqu’il est disponible.
+- **Priorité au 2,4 GHz** : si le réseau est présent sur plusieurs bandes, la meilleure borne 2,4 GHz est affichée en priorité (avec la puissance de l’autre bande à titre informatif). S’il n’est capté qu’en 5 GHz ou 6 GHz, un avertissement explicite rappelle que l’imprimante nécessite du 2,4 GHz.
+- Un mode **Suivre en direct** actualise la mesure toutes les 3 secondes pour tester plusieurs emplacements, puis s’arrête automatiquement à la fermeture du dialogue ou lorsque la fenêtre passe en arrière-plan. Il est aussi possible de basculer entre le réseau configuré sur l’imprimante et celui saisi dans le formulaire.
+- Sur **macOS**, la mesure utilise CoreWLAN (`scanForNetworks` ciblé sur le SSID, avec repli sur le cache et la connexion active). Sur **Windows**, elle utilise `WlanGetNetworkBssList` (structure `WLAN_BSS_ENTRY` de 360 octets) avec repli sur `WlanGetAvailableNetworkList` et la qualité de la connexion active. Aucune clé n’est lue, aucun BSSID/MAC de borne n’est transmis à la page et l’action reste réservée à la fenêtre locale.
+
+### Corrections de bugs et de sécurité
+
+- **macOS (`Protocol.swift`)** : `Printer.send` assemble désormais les trames directement en octets UTF-8 sans créer de chaîne intermédiaire combinant la commande et le mot de passe, et efface le tampon avec `memset_s` pour toute écriture avec valeur. La limite de réponse (`131072` octets) dans `collect` est vérifiée avant l’ajout du paquet.
+- **macOS et Windows (`scanRow` / `ScanRow`)** : correction du décalage d’index lorsqu’un SSID entre guillemets contient une virgule et est suivi d’une adresse MAC ou d’un RSSI. Nettoyage des espaces autour des marqueurs `WEP` et `SSID` pour éviter une dégradation de sécurité (`OPEN` au lieu de `SHARED`) ou la présence d’une ligne d’en-tête.
+- **macOS et Windows (`raw_get`)** : ajout de `token` à la liste des paramètres sensibles bloqués en lecture brute.
+- **macOS (`USB.swift`, `Network.swift`, `WiFi.swift`)** : bornage `UInt32(clamping:)` du délai d’envoi USB, validation de la plage de port `(1...65535)` dans la découverte Bonjour et suppression des espaces autour de `ip_ap`.
+- **Windows (`Program.cs`, `ComputerWifi.cs`, `TcpTransport.cs`, `Settings.cs`)** : protection `SafeInvoke` lors de la fermeture de fenêtre pendant une opération Wi-Fi en arrière-plan, garde contre les pointeurs nuls et les tailles invalides dans `Entries<T>`, protection contre le dépassement d’entier dans `TcpTransport.Read` et suppression des espaces autour de `ip_ap`.
+- **Interface (`app.js`)** : chaînage optionnel sur `state.status`, effacement garanti du mot de passe en mémoire dans un bloc `finally` englobant la validation et la confirmation, gestion des copies vides et arrêt immédiat du suivi de signal au clic sur fermeture.
+
+### Vérifications et limites
+
+- 80 scénarios unitaires macOS (`Tests/main.swift` et `Tests/ComputerWiFiTests.swift`), 56 scénarios unitaires Windows (`Tests/Windows/Program.cs`, incluant la taille et les offsets exacts de `WLAN_BSS_ENTRY`), 8 tests CLI, 22 tests de reprise de publication, 14 tests réseau en boucle locale par plateforme, 39 parcours d’interface Playwright simulés sur macOS et 40 sur Windows.
+- Fenêtre WebKit vérifiée hors ligne sur Mac (990×670), compilation universelle macOS (`arm64` et `x86_64`, macOS 13.0+) signée localement et compilation croisée Windows x64 (`win-x64`) sans avertissement ni erreur.
+- Les appels réels à `WlanGetNetworkBssList` sous Windows physique, la TP90 physique et les écritures sur imprimante réelle restent non vérifiés conformément aux règles du projet. L’application macOS porte une signature locale sans notarisation Apple et l’exécutable Windows x64 est sans signature Authenticode.
+
 ## 2.1.1 — 2026-12-16
 
 ### Utiliser le Wi-Fi de cet ordinateur

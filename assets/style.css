@@ -77,7 +77,8 @@ dd { font-weight: 500; text-align: right; min-width: 0 }
 #facts .connection-state.warning { color: var(--warn) }
 .connection-state.warning .dot { background: var(--warn) }
 #wifi-name, #bt-name { white-space: pre-wrap; unicode-bidi: isolate }
-#test-link { margin-top: 6px; font-size: 12px }
+#test-link, #check-signal { margin-top: 6px; font-size: 12px }
+#check-signal svg { width: 14px; height: 14px; stroke-width: 2.1 }
 #stop-verification { margin-top: 16px; color: var(--accent) }
 #serial, #copy-ip { font: 12px/1.6 ui-monospace, Menlo, monospace; letter-spacing: -.2px }
 #copy-ip { padding: 0; border-radius: 2px }
@@ -112,6 +113,7 @@ label { font-size: 13px; font-weight: 570; display: block; margin: 0 0 7px }
 .label-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px }
 .label-bar label { margin: 0 }
 .label-bar button { padding: 0; gap: 5px }
+.label-actions { display: inline-flex; align-items: center; gap: 14px }
 .label-bar svg { width: 15px; height: 15px; stroke-width: 2 }
 input:not([type=checkbox]), select, .input-group { width: 100%; height: 43px; padding: 0 13px; font-size: 14px; outline: none }
 input::placeholder { opacity: 1; color: var(--faint) }
@@ -160,6 +162,32 @@ dialog .tool-row { justify-content: flex-end }
 #networks small, #hosts small { margin-left: auto; color: var(--muted); font-weight: 400 }
 #diagnostic div { border-top: 1px solid var(--line) }
 #diagnostic dd { font-family: ui-monospace, Menlo, monospace; font-size: 12px }
+.signal-target { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 10px 12px; background: var(--rail); border-radius: 10px }
+.signal-target>div { min-width: 0 }
+.signal-target strong { display: block; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate }
+.signal-target small { display: block; font-size: 12px; color: var(--muted) }
+.signal-target button { flex-shrink: 0; font-size: 12px; padding: 2px 4px }
+.signal-hero { display: flex; align-items: center; gap: 16px; margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg) }
+.signal-bars { display: inline-flex; align-items: flex-end; gap: 4px; height: 34px; flex-shrink: 0 }
+.signal-bars span { width: 7px; border-radius: 3px; background: var(--group); transition: background .2s }
+.signal-bars span:nth-child(1) { height: 9px }
+.signal-bars span:nth-child(2) { height: 17px }
+.signal-bars span:nth-child(3) { height: 25px }
+.signal-bars span:nth-child(4) { height: 33px }
+.signal-hero.good .signal-bars span.on { background: var(--ok) }
+.signal-hero.warn .signal-bars span.on { background: var(--warn) }
+.signal-hero.bad .signal-bars span.on { background: var(--red) }
+.signal-summary { min-width: 0 }
+#signal-rating { font-size: 17px; font-weight: 650; line-height: 1.25 }
+#signal-metrics { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px }
+.signal-compat { margin-top: 12px; padding: 9px 12px; border-radius: 9px; font-size: 13px; font-weight: 550 }
+.signal-compat.good { background: var(--ok-bg); color: var(--ok) }
+.signal-compat.warn { background: var(--warn-bg); color: var(--warn) }
+.signal-compat.bad { background: var(--red-bg); color: var(--red) }
+#signal-details { margin-top: 12px }
+#signal-details div { border-top: 1px solid var(--line); padding: 6px 0 }
+#signal-details dd { font-variant-numeric: tabular-nums }
+#signal-live[aria-pressed=true] { color: var(--accent); background: var(--tint); border-color: var(--accent) }
 pre { white-space: pre-wrap; overflow-y: auto; max-height: 36vh; margin-top: 17px; padding: 14px; color: var(--fg); background: var(--rail); border-radius: 9px; font: 12px/1.6 ui-monospace, Menlo, monospace }
 .inline { margin-top: 14px; display: flex; align-items: center; gap: 8px; font-weight: 400 }
 .inline input { width: 15px; height: 15px; accent-color: var(--accent) }

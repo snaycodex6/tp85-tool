@@ -4,12 +4,12 @@ Connectez une imprimante ticket OXHOO TP85 / TP90 au Wi-Fi de votre ordinateur p
 
 ## Télécharger et installer
 
-**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.1.1-macos/TP85-Tool-2.1.1-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.1.1-windows/TP85-Tool-2.1.1-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
+**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.2.0-macos/TP85-Tool-2.2.0-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.2.0-windows/TP85-Tool-2.2.0-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
 
 | Système | Version et empreinte SHA-256 | Installation |
 | --- | --- | --- |
-| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.1.1 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.1.1-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
-| Windows 10 ou 11, x64 | [2.1.1 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.1.1-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
+| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.2.0 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.2.0-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
+| Windows 10 ou 11, x64 | [2.2.0 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.2.0-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
 
 Sur chaque page de téléchargement, choisir l’archive ZIP dont le nom commence par `TP85-Tool-`. Les liens **Source code** contiennent uniquement les sources. L’application fonctionne sans Python ni outils de compilation.
 
