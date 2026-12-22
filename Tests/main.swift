@@ -455,6 +455,8 @@ test("Ticket de test et page de configuration séparés des réglages") {
     try check(m.tickets == 1 && m.writes == ["do \"configguration_page\""])
 }
 test("Adresse MAC, IP et accusés de réception") {
+    try check(!validMAC("01:23-45:67:89:AB") && !validMAC("0123456789AB:") && !validMAC("０１２３４５６７８９ＡＢ"))
+    try check(validMAC("0123456789ab") && validMAC("01-23-45-67-89-ab"))
     try check(!validMAC("00-00-00-00-00-00") && !validMAC("ERROR") && validMAC("01:23:45:67:89:AB"))
     try check(!validIPv4("256.0.0.1") && !validIPv4("255.255.255.255") && !validIPv4("127.0.0.1") && validIPv4("192.168.10.1"))
     try check(Printer.isOK("OK\0OK\r\n") && !Printer.isOK("OK\0ERROR") && !Printer.isOK(""))

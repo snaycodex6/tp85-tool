@@ -158,6 +158,25 @@ async function save(page) {
 async function run() {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await scenario(browser, 'Changement de réseau pendant une mesure Wi-Fi', async p=>{
+      await p.fill('#ssid', 'AutreReseau');
+      await p.evaluate(()=>{
+        const original = window.sendToMock;
+        window.measures = [];
+        window.sendToMock = body => body.action === 'computer_wifi_signal'
+          ? new Promise(resolve => measures.push(resolve)) : original(body);
+      });
+      await p.click('#check-signal');
+      await p.waitForFunction(()=>measures.length === 1);
+      await p.click('#signal-switch');
+      await p.waitForFunction(()=>measures.length === 2, null, {timeout:2000});
+      await p.evaluate(()=>measures[0]({ok:false,data:{error:'ancienne mesure'}}));
+      await p.waitForFunction(()=>document.querySelector('#signal-refresh').disabled);
+      await p.evaluate(()=>measures[1]({ok:true,data:{found:false,rating:'absent'}}));
+      await p.waitForFunction(()=>document.querySelector('#signal-rating').textContent === 'Hors de portée');
+      assert.equal(await p.textContent('#signal-ssid'), 'AutreReseau');
+      assert(await p.isHidden('#signal-error'));
+    },{mode:'wifi',client:true,ssid:'Boutique',auth:'WPA2PSK'});
     await scenario(browser, 'Branchement, retrait, nouvelle détection, effacement des secrets', async(p,f) => {
       await p.waitForSelector('#device-hint');
       assert(await p.isHidden('#computer-wifi'));
@@ -557,11 +576,15 @@ async function run() {
       await p.waitForTimeout(30);
       assert(await p.isDisabled('#discover'));
       assert.match(await p.textContent('#hosts'), /Recherche/);
-      await p.evaluate(()=>replies[2]({ok:true,data:{devices:[{name:'Récente'}]}}));
+      await p.evaluate(()=>replies[2]({ok:true,data:{devices:[{name:'Récente',ip:'192.168.1.2'},{name:'Récente',ip:'192.168.1.2',port:9101}]}}));
       await p.waitForSelector('#hosts button');
       await p.evaluate(()=>replies[1]({ok:true,data:{devices:[{name:'Ancienne'}]}}));
       await p.waitForTimeout(30);
       assert.match(await p.textContent('#hosts'), /Récente/);
+      await p.getByText('192.168.1.2:9100', {exact:true}).click({timeout:2000});
+      assert.equal(await p.inputValue('#port'), '9100');
+      await p.getByText('192.168.1.2:9101', {exact:true}).click({timeout:2000});
+      assert.equal(await p.inputValue('#port'), '9101');
     });
     await scenario(browser, 'DHCP et diagnostic sans données', async p=>{
       await p.evaluate(()=>{

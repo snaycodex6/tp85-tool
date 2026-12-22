@@ -457,8 +457,11 @@ $('discover').onclick = async () => {
   try {
     const { devices } = await request('discover');
     if (!current()) return;
-    if (!devices.length) text('hosts', 'Aucune imprimante annoncée. Entrez son adresse IP ci-dessus.');
-    else $('hosts').replaceChildren(...devices.map(d => row(d.name, d.ip, () => {
+    const hosts = devices.filter(d => typeof d?.ip === 'string' && ipv4(d.ip))
+      .map(d => ({...d, port: d.port ?? 9100}))
+      .filter(d => Number.isInteger(d.port) && d.port > 0 && d.port <= 65535);
+    if (!hosts.length) text('hosts', 'Aucune imprimante annoncée. Entrez son adresse IP ci-dessus.');
+    else $('hosts').replaceChildren(...hosts.map(d => row(d.name, d.ip + ':' + d.port, () => {
       $('ip').value = d.ip;
       $('port').value = d.port;
     }, 'network')));
@@ -1007,6 +1010,9 @@ function signalCandidate(preferForm = false) {
 function stopSignalLive() {
   signalState.live = false;
   signalState.run++;
+  signalState.pending = false;
+  $('signal-refresh').disabled = false;
+  $('signal-refresh').classList.remove('spinning');
   if (signalState.timer) {
     clearTimeout(signalState.timer);
     signalState.timer = null;
@@ -1026,10 +1032,7 @@ function updateSignalHeader() {
   if (alt) {
     text('signal-switch', alt === printerSSID ? 'Tester l’imprimante' : 'Tester le champ');
     $('signal-switch').onclick = () => {
-      stopSignalLive();
-      signalState.ssid = alt;
-      updateSignalHeader();
-      measureSignal();
+      startSignalMeasurement(alt);
     };
   }
 }
@@ -1105,14 +1108,16 @@ async function measureSignal() {
     if (runId !== signalState.run || !dialog.open || $('signal-view').hidden || signalState.ssid !== target) return;
     renderSignal(data);
   } catch (error) {
-    if (runId !== signalState.run || !dialog.open || $('signal-view').hidden) return;
+    if (runId !== signalState.run || !dialog.open || $('signal-view').hidden || signalState.ssid !== target) return;
     text('signal-error', error.message);
     show('signal-error', true);
     stopSignalLive();
   } finally {
-    signalState.pending = false;
-    $('signal-refresh').disabled = false;
-    $('signal-refresh').classList.remove('spinning');
+    if (runId === signalState.run) {
+      signalState.pending = false;
+      $('signal-refresh').disabled = false;
+      $('signal-refresh').classList.remove('spinning');
+    }
     if (signalState.live && runId === signalState.run && dialog.open && !$('signal-view').hidden && !document.hidden) {
       signalState.timer = setTimeout(() => {
         signalState.timer = null;
@@ -1124,6 +1129,9 @@ async function measureSignal() {
 function openSignalDialog(preferForm = false) {
   const ssid = signalCandidate(preferForm);
   if (!validSSID(ssid)) return;
+  startSignalMeasurement(ssid);
+}
+function startSignalMeasurement(ssid) {
   stopSignalLive();
   signalState.ssid = ssid;
   updateSignalHeader();
@@ -1154,7 +1162,7 @@ $('signal-live').onclick = () => {
   text('signal-live', 'Arrêter le suivi');
   if (!signalState.pending) measureSignal();
 };
-dialog.addEventListener('close', () => stopSignalLive());
+dialog.addEventListener('close', () => { if (!dialog.open) stopSignalLive(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && signalState.live) stopSignalLive();
 });

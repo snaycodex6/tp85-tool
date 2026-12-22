@@ -35,7 +35,7 @@ internal static class Program
                             from ip in host.IPAddresses
                             where Settings.IPv4(ip)
                             select new { name = host.DisplayName, ip, port = entry.Port })
-                .DistinctBy(d => d.ip).ToArray();
+                .DistinctBy(d => (d.ip, d.port)).ToArray();
             return new { devices = printers, found = printers.Select(p => p.ip).ToArray() };
         }
         catch (Exception)

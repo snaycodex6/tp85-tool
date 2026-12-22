@@ -114,6 +114,8 @@ def verify(connection, receipt):
 def main():
     cli = parser()
     args = cli.parse_args()
+    if args.usb_id is not None and not args.usb_id.strip():
+        cli.error("L’identifiant USB ne peut pas être vide.")
     connection = {"mode": "usb" if args.usb else "net", "verbose": args.verbose}
     if args.list_usb or args.usb:
         devices = call({"action": "detect_usb", "verbose": args.verbose})["devices"]
@@ -126,7 +128,7 @@ def main():
         for key, pos in (("vid", 0), ("pid", 1)):
             if getattr(args, key) is not None:
                 devices = [d for d in devices if int(d["pair"].split(":")[pos], 16) == getattr(args, key)]
-        if args.usb_id:
+        if args.usb_id is not None:
             devices = [d for d in devices if d["id"] == args.usb_id]
         if len(devices) != 1:
             cli.error("Aucune imprimante correspondante." if not devices else "Indiquez --usb-id parmi les identifiants de --list-usb.")

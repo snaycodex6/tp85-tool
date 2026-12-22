@@ -33,6 +33,24 @@ class Commands(unittest.TestCase):
         with patch.object(sys, "argv", ["tp85tool", "--usb", "switch", target]):
             cli.main()
 
+    def test_empty_usb_id(self):
+        self.run_action.return_value = success(devices=[{"id": "usb", "session": "1"}])
+        with patch.object(sys, "argv", ["tp85tool", "--usb", "--usb-id", "", "test"]):
+            with self.assertRaises(SystemExit):
+                cli.main()
+        self.run_action.assert_not_called()
+
+    def test_select_usb_id(self):
+        devices = [{"id": name, "session": name} for name in ("a", "b")]
+        self.run_action.side_effect = [success(devices=devices), success(), success(devices=devices)]
+        with patch.object(sys, "argv", ["tp85tool", "--usb", "--usb-id", "b", "status"]):
+            cli.main()
+        self.assertEqual(self.run_action.call_args.args[0]["usb_id"], "b")
+        with patch.object(sys, "argv", ["tp85tool", "--usb", "--usb-id", "c", "status"]):
+            with self.assertRaises(SystemExit):
+                cli.main()
+        self.assertEqual(self.run_action.call_count, 3)
+
     def test_already_active(self):
         with patch.object(cli, "verify") as verify:
             self.switch("wifi", False)

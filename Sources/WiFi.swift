@@ -17,7 +17,11 @@ func validIPv4(_ text: String) -> Bool {
 }
 
 func validMAC(_ text: String) -> Bool {
-    let compact = text.filter { !":-".contains($0) }
+    guard text.utf8.allSatisfy({ $0 < 128 }) else { return false }
+    let separator: Character = text.contains(":") ? ":" : "-"
+    let parts = text.split(separator: separator, omittingEmptySubsequences: false)
+    guard parts.count == 1 || (parts.count == 6 && parts.allSatisfy({ $0.count == 2 })) else { return false }
+    let compact = parts.joined()
     return compact.count == 12 && compact.allSatisfy(\.isHexDigit) &&
         compact != "000000000000" && compact.uppercased() != "FFFFFFFFFFFF"
 }

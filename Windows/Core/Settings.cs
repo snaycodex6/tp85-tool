@@ -52,7 +52,9 @@ internal static class Settings
 
     public static bool MacAddress(string value)
     {
-        var hex = value.Replace("-", "").Replace(":", "").ToUpperInvariant();
+        var parts = value.Split(value.Contains(':') ? ':' : '-');
+        if (parts.Length != 1 && (parts.Length != 6 || parts.Any(part => part.Length != 2))) return false;
+        var hex = string.Concat(parts).ToUpperInvariant();
         return hex.Length == 12 && hex.All(char.IsAsciiHexDigit) && hex is not ("000000000000" or "FFFFFFFFFFFF");
     }
 

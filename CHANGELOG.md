@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 2.2.1 — 2026-12-22
+
+### Corrections sur macOS et Windows
+
+- **Portée Wi-Fi** — Changer de réseau pendant une mesure lance la nouvelle lecture et efface les résultats précédents. Une réponse tardive ne peut plus interrompre la mesure en cours.
+- **Bonjour** — Les imprimantes qui partagent une adresse IP sur des ports différents restent accessibles séparément. Chaque ligne affiche le port sélectionnable. Sur macOS, les adresses IPv4 incompatibles avec la connexion sont écartées dès la découverte.
+- **Module Wi-Fi** — Les deux moteurs rejettent les adresses MAC mal formées. Les formats compacts et les six paires hexadécimales séparées uniformément par des tirets ou des deux-points restent acceptés.
+- **Ligne de commande** — Un identifiant USB vide passé explicitement ne sélectionne plus automatiquement la seule imprimante présente.
+
+### Vérifications et limites
+
+Les contrôles couvrent les moteurs Swift et C#, la ligne de commande, le réseau en boucle locale, les interfaces simulées et la préparation des archives. Les profils Wi-Fi et les annonces Bonjour sont simulés. Aucune écriture sur une imprimante physique.
+
 ## 2.2.0 — 2026-12-19
 
 ### Mesurer la portée et le signal Wi-Fi

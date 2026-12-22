@@ -275,6 +275,8 @@ Test("Ticket et page de configuration séparés des réglages", m =>
 });
 Test("Adresses, validation des accusés et délai continu", m =>
 {
+    Check(!Settings.MacAddress("01:23-45:67:89:AB") && !Settings.MacAddress("0123456789AB:") && !Settings.MacAddress("０１２３４５６７８９ＡＢ"));
+    Check(Settings.MacAddress("0123456789ab") && Settings.MacAddress("01-23-45-67-89-ab"));
     Check(!Settings.MacAddress("00-00-00-00-00-00") && Settings.MacAddress("01:23:45:67:89:AB"));
     Check(!Settings.IPv4("127.0.0.1") && !Settings.IPv4("255.0.0.1") && !Settings.IPv4("012.3.4.5"));
     Check(Printer.Ok("OK\0OK\r\n") && !Printer.Ok("OK\0ERROR") && !Printer.Ok(""));
