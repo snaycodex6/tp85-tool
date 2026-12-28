@@ -11,6 +11,7 @@
     <Description>Configuration des imprimantes OXHOO TP85 / TP90</Description>
     <RootNamespace>TP85</RootNamespace>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
@@ -22,6 +23,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../assets/updates.txt" LogicalName="updates.txt" />
     <!-- Only the two WinForms assemblies and the selected RID's native loader. -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50"
                       GeneratePathProperty="true" ExcludeAssets="build;buildTransitive" />

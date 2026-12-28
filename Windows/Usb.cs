@@ -110,7 +110,17 @@ internal static class Usb
         return path;
     }
 
+    internal static Issue Unexpected(string stage, Exception error) =>
+        new($"USB Windows · {stage} ({error.HResult:X8}). Rebranchez l’imprimante et réessayez.", "usb");
+
     public static IReadOnlyList<UsbDevice> Devices()
+    {
+        try { return Enumerate(); }
+        catch (Issue) { throw; }
+        catch (Exception error) { throw Unexpected("détection", error); }
+    }
+
+    private static IReadOnlyList<UsbDevice> Enumerate()
     {
         const uint PresentAndInterface = 0x02 | 0x10;
         var set = SetupDiGetClassDevsW(UsbPrint, IntPtr.Zero, IntPtr.Zero, PresentAndInterface);
@@ -145,7 +155,7 @@ internal sealed class UsbTransport : ITransport
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
                                                       uint creation, uint flags, IntPtr template);
-    private readonly FileStream stream;
+    private readonly SafeFileHandle handle;
     public string Description { get; }
 
     internal static Issue Failure(int code) => code switch
@@ -167,44 +177,102 @@ internal sealed class UsbTransport : ITransport
     public UsbTransport(UsbDevice device)
     {
         Description = $"USB · {device.Name}";
-        // Read/write, shared with the spooler, OPEN_EXISTING, FILE_FLAG_OVERLAPPED.
-        var handle = CreateFileW(device.Path, 0xc0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
-        if (handle.IsInvalid)
-        {
-            int code = Marshal.GetLastWin32Error();
-            handle.Dispose();
-            throw Failure(code);
-        }
-        try
-        {
-            // Catch a disconnect/reconnect race before the first command.
-            VerifyOpened(device, Usb.Devices());
-            stream = new FileStream(handle, FileAccess.ReadWrite, bufferSize: 1, isAsync: true);
-        }
+        handle = Open(device.Path);
+        try { VerifyOpened(device, Usb.Devices()); }
         catch { handle.Dispose(); throw; }
+    }
+
+    private static SafeFileHandle Open(string path)
+    {
+        // Read/write, shared with the spooler, OPEN_EXISTING, FILE_FLAG_OVERLAPPED.
+        var file = CreateFileW(path, 0xc0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        if (!file.IsInvalid) return file;
+        int code = Marshal.GetLastWin32Error();
+        file.Dispose();
+        throw Failure(code);
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern unsafe bool ReadFile(SafeFileHandle file, byte* buffer, int size, out int count, NativeOverlapped* op);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern unsafe bool WriteFile(SafeFileHandle file, byte* buffer, int size, out int count, NativeOverlapped* op);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern unsafe bool GetOverlappedResult(SafeFileHandle file, NativeOverlapped* op, out int count, bool wait);
+    [DllImport("kernel32.dll")]
+    private static extern unsafe bool CancelIoEx(SafeFileHandle file, NativeOverlapped* op);
+
+    internal static int Completed(bool write, int size, int count, int error, bool cancelled)
+    {
+        if (cancelled && error == 995) error = 1460;
+        if (!write && error is 121 or 1460) return 0;
+        if (error != 0) throw Failure(error);
+        if (count < 0 || count > size || (write && count != size))
+            throw new Issue("Transfert USB incomplet. Vérifiez la connexion.", "usb");
+        return count;
+    }
+
+    // USBPRINT is a device. Avoid FileStream's file metadata and position queries.
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static unsafe int Transfer(SafeFileHandle file, byte[] bytes, bool write, int timeout)
+    {
+        using var signal = new ManualResetEvent(false);
+        NativeOverlapped op = new() { EventHandle = signal.SafeWaitHandle.DangerousGetHandle() };
+        fixed (byte* buffer = bytes)
+        {
+            int count;
+            bool done = write ? WriteFile(file, buffer, bytes.Length, out count, &op)
+                              : ReadFile(file, buffer, bytes.Length, out count, &op);
+            int error = done ? 0 : Marshal.GetLastWin32Error();
+            bool cancelled = false;
+            // For overlapped I/O, obtain the final byte count from the operation
+            // even if the driver reported synchronous completion.
+            if (done)
+                error = GetOverlappedResult(file, &op, out count, false) ? 0 : Marshal.GetLastWin32Error();
+            else if (error == 997) // ERROR_IO_PENDING
+            {
+                // Both the buffer and OVERLAPPED must survive cancellation until
+                // the driver completes. A racing successful read still counts.
+                cancelled = true;
+                try { cancelled = !signal.WaitOne(timeout); }
+                finally
+                {
+                    if (cancelled) CancelIoEx(file, &op);
+                    error = GetOverlappedResult(file, &op, out count, true) ? 0 : Marshal.GetLastWin32Error();
+                }
+            }
+            return Completed(write, bytes.Length, count, error, cancelled);
+        }
     }
 
     public void Write(byte[] bytes)
     {
-        using var limit = new CancellationTokenSource(3000);
-        try { stream.WriteAsync(bytes.AsMemory(), limit.Token).GetAwaiter().GetResult(); }
-        catch (OperationCanceledException) { throw Failure(1460); }
-        catch (IOException e) { throw Failure(e.HResult & 0xffff); }
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        Transfer(handle, bytes, true, 3000);
     }
 
     public byte[] Read(int milliseconds)
     {
-        using var limit = new CancellationTokenSource(milliseconds);
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var bytes = new byte[4096];
-        try
-        {
-            int read = stream.ReadAsync(bytes.AsMemory(), limit.Token).GetAwaiter().GetResult();
-            return bytes[..read];
-        }
-        catch (OperationCanceledException) { return []; }
-        catch (IOException e) when ((e.HResult & 0xffff) is 121 or 1460) { return []; }
-        catch (IOException e) { throw Failure(e.HResult & 0xffff); }
+        return bytes[..Transfer(handle, bytes, false, milliseconds)];
     }
 
-    public void Dispose() => stream.Dispose();
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    internal static void CheckTransfers()
+    {
+        // Exercise the Mac-built binary on Windows using a local duplex pipe only.
+        string name = $"TP85-{Guid.NewGuid():N}";
+        using var server = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut,
+            1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.CurrentUserOnly);
+        using var client = Open(@"\\.\pipe\" + name);
+        server.WaitForConnection();
+        byte[] buffer = new byte[16];
+        if (Transfer(client, buffer, false, 25) != 0) throw new IOException();
+        server.WriteByte(42);
+        if (Transfer(client, buffer, false, 1000) != 1 || buffer[0] != 42) throw new IOException();
+        Transfer(client, [43], true, 1000);
+        if (server.ReadByte() != 43) throw new IOException();
+    }
+
+    public void Dispose() => handle.Dispose();
 }

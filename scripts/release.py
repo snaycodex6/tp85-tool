@@ -13,7 +13,7 @@ from xml.parsers.expat import ExpatError
 import zipfile
 import zlib
 
-from package import application_version, artifacts, checksum, digest, package, require, verify_windows
+from package import application_version, artifacts, signed_manifest, digest, package, require, verify_windows
 
 REPO = "snaycodex6/tp85-tool"
 API = f"repos/{REPO}"
@@ -134,7 +134,7 @@ def matching_asset(asset, path):
 def check_draft_files(target, item):
     archive, sums = target.files
     local = {path.name: path for path in target.files}
-    require(archive.is_file() and sums.is_file() and sums.read_bytes() == checksum(archive).encode()
+    require(archive.is_file() and sums.is_file() and signed_manifest(archive, sums)
             and all(matching_asset(asset, local[asset["name"]]) for asset in item["assets"]),
             f"Vérifiez le brouillon {target.tag} et ses fichiers locaux avant de reprendre. "
             "Paire locale absente ou empreinte différente, aucun remplacement autorisé.")
@@ -209,7 +209,7 @@ def verify_public(target, release, version, build):
                 "--max-time", "180", "--retry", "4", "--retry-all-errors", "-fsSL", url, "-o", path)
             print(url, flush=True)
         check_assets(release, (archive, hashes))
-        require(hashes.read_bytes() == checksum(archive).encode(), "Empreinte publique incorrecte.")
+        require(signed_manifest(archive, hashes), "Empreinte publique incorrecte.")
         checks[target.tag](archive, version, build)
     print(page, flush=True)
 
@@ -295,7 +295,7 @@ def main():
     run("./build.sh", "--universal")
     run("./build-windows.sh")
     run("./scripts/test-all.sh")
-    package(version, build, reuse)
+    package(version, build, reuse, signed=not args.local)
     if not args.local:
         publish(targets, version, build, commit)
 

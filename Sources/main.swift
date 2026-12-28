@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private let service = Service()
     #endif
     private var writing = false
+    private var updater: Task<Void, Never>?
     private var sharing = SharingHost()
     private let computerWiFi = ComputerWiFi()
     private var generation = 0
@@ -63,6 +64,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         #else
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        updater = Task { @MainActor in
+            var installed = false
+            while !Task.isCancelled {
+                do {
+                    if !installed {
+                        window.title = "TP85 Tool"
+                        installed = try await Updates.install()
+                    }
+                    guard !Task.isCancelled, let view else { return }
+                    if installed {
+                        window.title = "TP85 Tool · Mise à jour installée, redémarrage en attente"
+                        if !writing && !sharing.writing,
+                           try await view.evaluateJavaScript("prepareUpdateRestart()") as? Bool == true,
+                           !Task.isCancelled {
+                            let config = NSWorkspace.OpenConfiguration()
+                            config.createsNewApplicationInstance = true
+                            do {
+                                _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+                                NSApp.terminate(nil)
+                                return
+                            } catch {
+                                _ = try? await view.evaluateJavaScript("document.body.inert=false;state.busy=false")
+                            }
+                        }
+                    }
+                } catch {
+                    if !installed { window.title = "TP85 Tool · Mise à jour indisponible, nouvel essai dans une heure" }
+                }
+                try? await Task.sleep(for: installed ? .seconds(10) : .seconds(3600))
+            }
+        }
         #endif
     }
 
@@ -275,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func detachView() {
+        updater?.cancel()
         guard let view else { return }
         generation += 1
         view.configuration.userContentController.removeScriptMessageHandler(forName: "printer", contentWorld: .page)

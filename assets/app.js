@@ -1229,3 +1229,15 @@ if (bridge) {
   render('Ouvrez TP85 Tool pour accéder aux périphériques USB.');
   notice('Cette interface fonctionne dans l’application TP85 Tool sur macOS et Windows.', 'warning');
 }
+
+// A downloaded update may restart the window only before the first edit.
+// Otherwise the new binary takes over on the next launch.
+let editedForUpdate = false;
+document.addEventListener('input', () => { editedForUpdate = true; }, true);
+function prepareUpdateRestart() {
+  if (editedForUpdate || state.busy || state.polling || state.pending || dialog.open ||
+      signalState.pending || state.screen !== 'wifi' || state.mode !== 'usb') return false;
+  state.busy = true;
+  document.body.inert = true;
+  return true;
+}

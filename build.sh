@@ -31,7 +31,7 @@ C="$APP/Contents"
 mkdir -p "$C"/{Resources,Frameworks,MacOS}
 cp Sources/Info.plist "$C/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $MIN_OS" "$C/Info.plist"
-cp tp85ui.html "$C/Resources/"
+cp assets/updates.txt tp85ui.html "$C/Resources/"
 mkdir -p "$C/Resources/assets"
 cp assets/{app.js,icons.js,printer.svg,style.css} "$C/Resources/assets/"
 cp "$USB_ROOT/COPYING" "$C/Resources/libusb-COPYING.txt"

@@ -3,9 +3,11 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../assets/updates.txt" LogicalName="updates.txt" />
     <Compile Include="../../Windows/Core/*.cs" />
     <Compile Include="../../Windows/ComputerWifi.cs" />
     <Compile Include="../../Windows/Usb.cs" />

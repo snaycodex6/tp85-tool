@@ -638,6 +638,49 @@ Test("Session USB fondée sur une date d’arrivée FILETIME valide", _ =>
     }
     Check(s.Queries == 0 && s.Reads == 0 && s.Printer.Writes.Count == 0);
 });
+Test("Mise à jour Windows, version stable, signature et restauration", _ =>
+{
+    var list = JsonSerializer.SerializeToElement(new[] { "v2.9.0-windows", "v2.10.0-windows", "v3.0.0-macos",
+        "v4.0.0-windows", "v5.0.0-windows" }.Select((tag, i) => new { tag_name = tag, draft = i == 3, prerelease = i == 4 }));
+    Check(Updates.Latest(list, new Version(2, 3, 0)) == new Version(2, 10, 0));
+    Check(Updates.Latest(list, new Version(2, 10, 0)) == null);
+    using var key = System.Security.Cryptography.RSA.Create();
+    key.ImportRSAPublicKey(Convert.FromBase64String(File.ReadAllText("assets/updates.txt")), out var consumed);
+    var line = File.ReadAllText("Tests/update-fixture.txt");
+    Check(Updates.Verify(line, "simulation.zip", key) == new string('a', 64));
+    foreach (var (data, name) in new[] { ("b" + line[1..], "simulation.zip"), (line, "other.zip") })
+    {
+        try { Updates.Verify(data, name, key); throw new Exception(); }
+        catch (InvalidDataException) { }
+    }
+    var dir = Directory.CreateTempSubdirectory();
+    try
+    {
+        var path = Path.Combine(dir.FullName, "app");
+        File.WriteAllText(path, "old");
+        try { Updates.Replace(path, path + ".new"); throw new Exception(); }
+        catch (FileNotFoundException) { }
+        Check(File.ReadAllText(path) == "old");
+        File.WriteAllText(path + ".new", "new");
+        Updates.Replace(path, path + ".new");
+        Check(File.ReadAllText(path) == "new");
+    }
+    finally { dir.Delete(true); }
+});
+Test("USB Windows, expiration, lecture concurrente et écriture partielle", _ =>
+{
+    Check(UsbTransport.Completed(false, 16, 0, 995, true) == 0);
+    Check(UsbTransport.Completed(false, 16, 3, 0, true) == 3);
+    Check(UsbTransport.Completed(true, 16, 16, 0, false) == 16);
+    foreach (var (count, error, expected) in new[] { (3, 0, "usb"), (0, 995, "timeout"), (0, 1167, "absent") })
+    {
+        try { UsbTransport.Completed(true, 16, count, error, true); throw new Exception(); }
+        catch (Issue issue) when (issue.Code == expected) { }
+    }
+    var service = new Service(() => [Simulation.First], _ => throw new InvalidOperationException(secret), () => new {});
+    var reply = service.Run(JsonSerializer.SerializeToElement(new { action = "status", mode = "usb" }));
+    Check(!reply.ok && reply.log.Contains("USB Windows") && !reply.log.Contains(secret));
+});
 Test("Chemin USB x64 et erreurs de détection", _ =>
 {
     string path = Usb.ReadPath(buffer =>

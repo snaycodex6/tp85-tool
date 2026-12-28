@@ -1,5 +1,25 @@
 # Journal des versions
 
+## 2.3.0 — 2026-12-28
+
+### Mises à jour automatiques sur Windows et macOS
+
+- Installez cette version manuellement une dernière fois. Aux prochains lancements, puis toutes les heures, TP85 Tool recherche sur GitHub la dernière version stable de votre plateforme.
+- L’application vérifie la signature de l’empreinte et le contenu du ZIP avant installation. Utilisez un dossier accessible en écriture. Si la vérification ou le téléchargement échoue, l’application reste utilisable et réessaie une heure plus tard.
+- Le redémarrage automatique attend que l’écran Wi-Fi USB soit au repos. Après une saisie, la nouvelle version prend effet à la prochaine ouverture. L’application fermée ne lance aucun service.
+- Windows remplace l’exécutable et conserve le précédent. macOS échange les deux applications en une seule opération.
+
+### Connexion USB sur Windows
+
+- La communication avec le pilote d’impression passe directement par les fonctions USB de Windows. Une lecture qui expire est terminée avant l’opération suivante. Une écriture incomplète est signalée sans renvoi automatique.
+- En cas d’erreur inattendue, le message précise si elle concerne la détection ou la communication et affiche un code de diagnostic. La communication USB sur macOS reste inchangée.
+
+### Vérifications et limites
+
+Les tests couvrent les moteurs Swift et C#, la ligne de commande, le réseau en boucle locale, les fenêtres, les profils Wi-Fi simulés et les archives. Ils vérifient également le choix de version, le refus d’une signature incohérente, le remplacement de fichiers de test et la protection des saisies. Le contrôle Windows utilise un canal local pour simuler les échanges avec le pilote.
+
+Aucune écriture sur une imprimante réelle. Le branchement physique d’une TP85H sous Windows et le passage automatique à une future version publique restent à confirmer.
+
 ## 2.2.1 — 2026-12-22
 
 ### Corrections sur macOS et Windows

@@ -1,5 +1,6 @@
 import Foundation
 import CoreWLAN
+import Security
 
 // No USB or LAN access. A deterministic TP85H simulation reproduces the empty
 // packets and fragment boundaries measured on the Mac.
@@ -188,6 +189,30 @@ func simulate() throws {
 if CommandLine.arguments.dropFirst().first == "--simulate" {
     try simulate()
     exit(0)
+}
+
+test("Mise à jour macOS, version stable, signature et échange atomique") {
+    let list = ["v2.9.0-macos", "v2.10.0-macos", "v3.0.0-windows", "v4.0.0-macos", "v5.0.0-macos"].enumerated().map {
+        Updates.Release(tag_name: $0.element, draft: $0.offset == 3, prerelease: $0.offset == 4)
+    }
+    try check(Updates.latest(list, installed: "2.3.0") == "2.10.0")
+    try check(Updates.latest(list, installed: "2.10.0") == nil)
+    let der = Data(base64Encoded: try String(contentsOfFile: "assets/updates.txt", encoding: .utf8), options: .ignoreUnknownCharacters)!
+    let key = SecKeyCreateWithData(der as CFData, [kSecAttrKeyType: kSecAttrKeyTypeRSA,
+        kSecAttrKeyClass: kSecAttrKeyClassPublic] as CFDictionary, nil)!
+    let line = try String(contentsOfFile: "Tests/update-fixture.txt", encoding: .utf8)
+    try check(Updates.verify(line, name: "simulation.zip", key: key) == String(repeating: "a", count: 64))
+    try rejects("invalid") { _ = try Updates.verify(line, name: "other.zip", key: key) }
+    try rejects("invalid") { _ = try Updates.verify("b" + line.dropFirst(), name: "simulation.zip", key: key) }
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: folder) }
+    let app = folder.appendingPathComponent("app"), staged = folder.appendingPathComponent("new")
+    try Data([1]).write(to: app)
+    try Data([2]).write(to: staged)
+    try Updates.swap(app, staged)
+    try check(Data(contentsOf: app) == Data([2]) && Data(contentsOf: staged) == Data([1]))
 }
 
 test("Lecture USB vide, réponse fragmentée et terminaison NUL") {

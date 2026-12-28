@@ -12,4 +12,4 @@ if response["ok"] is not True or not isinstance(response["data"]["devices"], lis
     raise RuntimeError("Échec du recensement USB.")
 print("Détection passive USB validée.")
 subprocess.run([str(app), "--check-window"], check=True, timeout=50)
-print("Démarrage de WebView2, ressources et échanges avec le moteur validés.")
+print("Clé de mise à jour, version, transferts simulés sur canal local et démarrage WebView2 validés.")

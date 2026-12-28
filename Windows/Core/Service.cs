@@ -41,6 +41,11 @@ internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDe
             return new(true, data, string.Join('\n', lines));
         }
         catch (Issue error) { return Reply.Failure(error, lines); }
+        catch (Exception error) when (request.ValueKind == JsonValueKind.Object &&
+            request.TryGetProperty("mode", out var mode) && mode.ValueKind == JsonValueKind.String && mode.GetString() == "usb")
+        {
+            return Reply.Failure(Usb.Unexpected("communication", error), lines);
+        }
         catch (Exception) { return Reply.Failure(new Issue("L’opération a échoué. Vérifiez la connexion.", "error"), lines); }
     }
 

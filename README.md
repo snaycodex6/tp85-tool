@@ -4,14 +4,18 @@ Connectez une imprimante ticket OXHOO TP85 / TP90 au Wi-Fi de votre ordinateur p
 
 ## Télécharger et installer
 
-**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.2.1-macos/TP85-Tool-2.2.1-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.2.1-windows/TP85-Tool-2.2.1-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
+**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.3.0-macos/TP85-Tool-2.3.0-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.3.0-windows/TP85-Tool-2.3.0-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
 
 | Système | Version et empreinte SHA-256 | Installation |
 | --- | --- | --- |
-| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.2.1 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.2.1-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
-| Windows 10 ou 11, x64 | [2.2.1 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.2.1-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
+| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.3.0 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.3.0-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
+| Windows 10 ou 11, x64 | [2.3.0 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.3.0-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
 
 Sur chaque page de téléchargement, choisir l’archive ZIP dont le nom commence par `TP85-Tool-`. Les liens **Source code** contiennent uniquement les sources. L’application fonctionne sans Python ni outils de compilation.
+
+Depuis la version 2.3.0, l’application recherche une version stable de sa plateforme sur GitHub au lancement puis toutes les heures. Il faut installer la 2.3.0 manuellement si vous utilisez une version antérieure. Placez l’application dans un dossier accessible en écriture. L’application vérifie la signature de l’empreinte SHA-256 et le contenu du ZIP avant installation. Aucun réglage d’imprimante ni identifiant Wi-Fi ne fait partie de la demande.
+
+La fenêtre redémarre automatiquement au repos sur l’écran Wi-Fi USB. Après une saisie, l’application conserve le formulaire et la mise à jour prend effet à la prochaine ouverture. Sous Windows, seul l’exécutable est remplacé et la version précédente reste à côté avec le suffixe `.tp85-previous`. En cas d’échec, vérifiez l’accès à Internet et les droits du dossier. Un nouvel essai a lieu dans une heure. Aucun service ne tourne quand l’application est fermée.
 
 La signature macOS est locale, sans notarisation Apple. Le binaire Windows est sans signature Authenticode. Le système peut avertir au premier lancement. Vérifier l’archive avec `shasum -a 256` sur macOS ou `Get-FileHash -Algorithm SHA256` dans PowerShell et comparer la valeur à `SHA256SUMS.txt` sur la page de la release.
 
@@ -96,6 +100,8 @@ Pour une compilation rapide sur l’architecture du Mac, `./build.sh` accepte au
 ### Publier une version
 
 Suivre la [règle du projet](AGENTS.md). Incrémenter `CFBundleShortVersionString` et `CFBundleVersion` dans `Sources/Info.plist`. Décrire les changements dans la première section de `CHANGELOG.md` avec un titre de la forme `## X.Y.Z — AAAA-MM-JJ`. Valider les fichiers et pousser le commit sur `main`.
+
+La publication utilise la clé privée `~/Library/Application Support/TP85 Tool Release/updates.pem` du Mac. Conserver une sauvegarde privée hors du dépôt. Sa partie publique est dans `assets/updates.txt`. La seconde ligne de `SHA256SUMS.txt` porte la signature RSA de la première ligne, nom du ZIP inclus. Le mode `--local` fonctionne sans clé et produit des empreintes sans signature.
 
 Avec `gh` connecté au dépôt, lancer `./scripts/release.sh` sur le Mac. Le script recompile les deux applications, puis prépare deux brouillons, `vX.Y.Z-windows` et `vX.Y.Z-macos`, pour le même commit. Le contrôle manuel GitHub Actions teste sur Windows l’exécutable déjà compilé sur le Mac, le démarrage de WebView2 et les communications en boucle locale. Le script publie les deux pages puis contrôle les téléchargements publics.
 

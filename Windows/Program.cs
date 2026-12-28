@@ -11,6 +11,11 @@ internal static class Program
     public static int Main(string[] args)
     {
         bool check = args is ["--check-window"];
+        if (check)
+        {
+            Updates.CheckPackage();
+            UsbTransport.CheckTransfers();
+        }
         var service = new Service(check ? () => [] : Usb.Devices, device => new UsbTransport(device), Discover);
         if (args is ["--request"]) return service.Command();
         ApplicationConfiguration.Initialize();
@@ -55,6 +60,7 @@ internal sealed class MainWindow : Form
     private readonly bool check;
     private readonly WindowState state = new();
     private bool writing, sharing;
+    private readonly CancellationTokenSource updates = new();
     private bool Unavailable => state.Failed || IsDisposed || Disposing;
     private LocalDocument? currentDocument;
     public int ExitCode { get; private set; }
@@ -79,6 +85,7 @@ internal sealed class MainWindow : Form
         };
         Controls.Add(view);
         Shown += Start;
+        FormClosed += (_, _) => { lock (Updates.InstallGate) updates.Cancel(); };
         FormClosing += (_, e) =>
         {
             e.Cancel = !state.AllowClose(writing || sharing, () =>
@@ -87,6 +94,42 @@ internal sealed class MainWindow : Form
                     == DialogResult.Yes);
             if (!e.Cancel) currentDocument = null;
         };
+    }
+
+    private async Task MonitorUpdates(CoreWebView2 web, CancellationToken token)
+    {
+        bool installed = false;
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                if (!installed) installed = await Task.Run(() => Updates.InstallAsync(token), token);
+                if (token.IsCancellationRequested) return;
+                if (installed)
+                {
+                    Text = "TP85 Tool · Mise à jour installée, redémarrage en attente";
+                    if (!writing && !sharing && !state.SharePending && queue.CurrentCount == 1 &&
+                        await web.ExecuteScriptAsync("prepareUpdateRestart()") == "true" && !token.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+                                { UseShellExecute = false });
+                            Close();
+                            return;
+                        }
+                        catch { await web.ExecuteScriptAsync("document.body.inert=false;state.busy=false"); }
+                    }
+                }
+            }
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                if (!installed) Text = "TP85 Tool · Mise à jour indisponible, nouvel essai dans une heure";
+            }
+            catch (Exception) { return; }
+            await Task.Delay(installed ? TimeSpan.FromSeconds(10) : TimeSpan.FromHours(1), token);
+            if (!installed && !token.IsCancellationRequested) Text = "TP85 Tool";
+        }
     }
 
     private void Fail(string message)
@@ -161,6 +204,7 @@ internal sealed class MainWindow : Form
                 }
             };
             web.Navigate(Page);
+            if (!check) _ = MonitorUpdates(web, updates.Token);
         }
         catch (WebView2RuntimeNotFoundException)
         {

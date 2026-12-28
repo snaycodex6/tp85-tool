@@ -26,6 +26,9 @@ class Releases(unittest.TestCase):
         directory = stack.enter_context(tempfile.TemporaryDirectory())
         stack.callback(os.chdir, Path.cwd())
         os.chdir(directory)
+        stack.enter_context(patch("package.sign", side_effect=lambda line: line))
+        stack.enter_context(patch.object(rel, "signed_manifest",
+                                         side_effect=lambda a, h: h.read_bytes() == checksum(a).encode()))
         self.targets = rel.targets_for(VERSION, "Notes macOS et Windows")
         self.records, self.downloads, self.tags, self.events = {}, {}, {}, []
         for target in self.targets.values():

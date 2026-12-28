@@ -158,6 +158,19 @@ async function save(page) {
 async function run() {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await scenario(browser, 'Redémarrage automatique uniquement au repos', async p=>{
+      await p.waitForFunction(()=>!state.polling && !state.busy);
+      assert.equal(await p.evaluate(()=>{
+        state.busy=true;
+        const blocked = !prepareUpdateRestart();
+        state.busy=false;
+        return blocked && prepareUpdateRestart() && document.body.inert;
+      }),true);
+    });
+    await scenario(browser, 'Aucun redémarrage après saisie', async p=>{
+      await p.fill('#ssid','Boutique');
+      assert.equal(await p.evaluate(()=>prepareUpdateRestart()),false);
+    });
     await scenario(browser, 'Changement de réseau pendant une mesure Wi-Fi', async p=>{
       await p.fill('#ssid', 'AutreReseau');
       await p.evaluate(()=>{
