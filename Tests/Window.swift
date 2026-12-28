@@ -6,10 +6,11 @@ import WebKit
 func checkWindow(_ view: WKWebView) {
     let deadline = Date().addingTimeInterval(32)
     let offline = CommandLine.arguments.contains("--offline")
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     let query = """
     (() => {
       const byId = id => document.getElementById(id);
-      if (!byId('link-text') || !window.webkit?.messageHandlers?.printer) return 'loading';
+      if (byId('app-version')?.textContent !== 'v\(version)' || !byId('link-text') || !window.webkit?.messageHandlers?.printer) return 'loading';
       const usb = document.body.classList.contains('connected');
       if (\(offline) && !usb && byId('link-text').textContent.includes('attente') &&
           document.querySelector('.product img')?.naturalWidth && document.querySelector('nav svg') &&
@@ -34,7 +35,7 @@ func checkWindow(_ view: WKWebView) {
       byId('bt-name').textContent = 'Nom masqué';
       byId('device-picker').hidden = true;
       for (const field of ['static-ip', 'gateway', 'netmask']) byId(field).value = '';
-      if (byId('ip-label').textContent !== 'Module Wi-Fi') byId('copy-ip').textContent = '—';
+      for (const id of ['copy-ip','eth-mask','eth-mac','eth-gateway']) byId(id).textContent = '—';
       return 'OK ' + link + ' / ' + active + ' / Wi-Fi ' + byId('wifi-state').textContent +
         ' / Bluetooth ' + byId('bt-state').textContent;
     })()

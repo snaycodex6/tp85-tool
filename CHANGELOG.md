@@ -1,5 +1,22 @@
 # Journal des versions
 
+## 2.4.0 — 2026-12-28
+
+### Ethernet et version sur macOS et Windows
+
+- Lorsque l’imprimante est en mode Ethernet (RJ45), la fenêtre affiche son IP, le mode DHCP ou IP fixe, le masque de sous-réseau, la passerelle et l’adresse MAC. L’IP se copie en un clic. **Actualiser** relit ces valeurs sans modifier les réglages.
+- Les informations manquantes sont indiquées par un tiret. Si seule l’adresse utilisée pour la connexion réseau est connue, son libellé le précise. Le retour au Wi-Fi efface les anciennes valeurs Ethernet.
+- La version de TP85 Tool apparaît en bas à droite, même sans imprimante. La version 2.3.1 peut installer cette mise à jour automatiquement. Avec une version antérieure, téléchargez et extrayez le ZIP manuellement.
+
+### Windows
+
+- Les erreurs inattendues pendant la détection USB indiquent désormais l’étape et un code Windows même si aucune imprimante n’a encore été sélectionnée. Cette version conserve les échanges directs avec le pilote introduits en 2.3.1.
+- La compilation recopie les licences à chaque publication pour les inclure dans l’archive Windows.
+
+### Vérifications et limites
+
+Contrôles des moteurs Swift et C#, de la ligne de commande, du réseau en boucle locale, des fenêtres natives, des interfaces et des archives signées. Les essais couvrent les valeurs RJ45 absentes ou invalides, le refus du module Wi-Fi, le changement de mode et l’affichage de la version. Les profils Wi-Fi et les imprimantes sont simulés. Aucune écriture sur une imprimante physique. Les valeurs disponibles dépendent du micrologiciel. Une TP85H physique sous Windows reste à vérifier.
+
 ## 2.3.1 — 2026-12-28
 
 ### Mises à jour automatiques sur Windows et macOS

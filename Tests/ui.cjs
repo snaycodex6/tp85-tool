@@ -158,6 +158,24 @@ async function save(page) {
 async function run() {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   try {
+    await scenario(browser, 'RJ45, adresse copiable et effacement des paramètres obsolètes', async p=>{
+      assert.equal(await p.textContent('#copy-ip'),'192.168.10.32');
+      assert(await p.isEnabled('#copy-ip'));
+      assert.equal(await p.textContent('#eth-mask'),'255.255.255.0');
+      assert.equal(await p.textContent('#eth-gateway'),'192.168.10.1');
+      assert.equal(await p.textContent('#eth-dhcp'),'DHCP');
+      assert.equal(await p.textContent('#eth-mac'),'02:00:00:00:00:32');
+      await p.evaluate(()=>{
+        state.status = {interface:'eth',eth_mask:'255.1.0.0',eth_dhcp:'disable'};
+        render();
+      });
+      assert.equal(await p.textContent('#eth-mask'),'—');
+      assert.equal(await p.textContent('#eth-dhcp'),'IP fixe');
+      assert(await p.isDisabled('#copy-ip'));
+      await p.evaluate(()=>{state.status={interface:'wifi'};render();});
+      assert(await p.isHidden('#eth-mask'));
+      assert.equal(await p.textContent('#eth-mac'),'—');
+    });
     await scenario(browser, 'Redémarrage automatique uniquement au repos', async p=>{
       await p.waitForFunction(()=>!state.polling && !state.busy);
       assert.equal(await p.evaluate(()=>{

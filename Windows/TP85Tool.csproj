@@ -34,11 +34,11 @@
     <EmbeddedResource Include="../assets/app.js;../assets/icons.js;../assets/style.css;../assets/printer.svg"
                       LogicalName="assets/%(Filename)%(Extension)" />
     <None Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt;$(PkgMicrosoft_Web_WebView2)/NOTICE.txt"
-          Link="Licences/WebView2-%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+          Link="Licences/WebView2-%(Filename)%(Extension)" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
     <None Include="$(NuGetPackageRoot)microsoft.netcore.app.runtime.win-x64/$(RuntimeFrameworkVersion)/LICENSE.TXT;$(NuGetPackageRoot)microsoft.netcore.app.runtime.win-x64/$(RuntimeFrameworkVersion)/THIRD-PARTY-NOTICES.TXT"
-          Link="Licences/Dotnet-%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+          Link="Licences/Dotnet-%(Filename)%(Extension)" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
     <None Include="$(NuGetPackageRoot)microsoft.windowsdesktop.app.runtime.win-x64/$(RuntimeFrameworkVersion)/LICENSE"
-          Link="Licences/WindowsDesktop-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="Notices.txt" Link="Licences/Notices.txt" CopyToPublishDirectory="PreserveNewest" />
+          Link="Licences/WindowsDesktop-LICENSE.txt" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
+    <None Update="Notices.txt" Link="Licences/Notices.txt" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
   </ItemGroup>
 </Project>

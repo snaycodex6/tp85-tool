@@ -83,7 +83,12 @@ dd { font-weight: 500; text-align: right; min-width: 0 }
 #serial, #copy-ip { font: 12px/1.6 ui-monospace, Menlo, monospace; letter-spacing: -.2px }
 #copy-ip { padding: 0; border-radius: 2px }
 #copy-ip:disabled { opacity: 1; color: var(--muted) }
-#copy-ip.module-state { color: var(--fg); font: inherit; letter-spacing: normal }
+body:not(.ethernet) .wired { display: none }
+.ethernet .product { min-height: 65px }
+.wired dd { font-variant-numeric: tabular-nums }
+#eth-mac { font: 11px/1.5 ui-monospace, Menlo, monospace }
+#app-version { color: var(--muted); font-size: 11px; text-align: right; padding: 3px 15px 7px; font-variant-numeric: tabular-nums }
+#app-version:empty { display: none }
 #device-hint { color: var(--muted); font-size: 13px; margin: 8px 0; line-height: 1.55 }
 .device-actions { display: flex; justify-content: space-between; margin: 15px -7px -3px }
 .device-actions button { padding: 8px 7px; font-size: 13px }

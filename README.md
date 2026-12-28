@@ -4,16 +4,16 @@ Connectez une imprimante ticket OXHOO TP85 / TP90 au Wi-Fi de votre ordinateur p
 
 ## Télécharger et installer
 
-**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.3.1-macos/TP85-Tool-2.3.1-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.3.1-windows/TP85-Tool-2.3.1-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
+**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.4.0-macos/TP85-Tool-2.4.0-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.4.0-windows/TP85-Tool-2.4.0-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
 
 | Système | Version et empreinte SHA-256 | Installation |
 | --- | --- | --- |
-| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.3.1 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.3.1-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
-| Windows 10 ou 11, x64 | [2.3.1 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.3.1-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
+| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.4.0 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.4.0-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
+| Windows 10 ou 11, x64 | [2.4.0 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.4.0-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
 
 Sur chaque page de téléchargement, choisir l’archive ZIP dont le nom commence par `TP85-Tool-`. Les liens **Source code** contiennent uniquement les sources. L’application fonctionne sans Python ni outils de compilation.
 
-Depuis la version 2.3.1, l’application recherche une version stable de sa plateforme sur GitHub au lancement puis toutes les heures. Il faut installer la 2.3.1 manuellement si vous utilisez une version antérieure. Placez l’application dans un dossier accessible en écriture. L’application vérifie la signature de l’empreinte SHA-256 et le contenu du ZIP avant installation. Aucun réglage d’imprimante ni identifiant Wi-Fi ne fait partie de la demande.
+Depuis la version 2.3.1, l’application recherche une version stable de sa plateforme sur GitHub au lancement puis toutes les heures. Les versions antérieures à la 2.3.1 nécessitent une installation manuelle. Placez l’application dans un dossier accessible en écriture. L’application vérifie la signature de l’empreinte SHA-256 et le contenu du ZIP avant installation. Aucun réglage d’imprimante ni identifiant Wi-Fi ne fait partie de la demande.
 
 La fenêtre redémarre automatiquement au repos sur l’écran Wi-Fi USB. Après une saisie, l’application conserve le formulaire et la mise à jour prend effet à la prochaine ouverture. Sous Windows, seul l’exécutable est remplacé et la version précédente reste à côté avec le suffixe `.tp85-previous`. En cas d’échec, vérifiez l’accès à Internet et les droits du dossier. Un nouvel essai a lieu dans une heure. Aucun service ne tourne quand l’application est fermée.
 
@@ -59,7 +59,10 @@ Si le réseau reste absent, choisir **Autre réseau…** et saisir son nom exact
 
 ## Comprendre le résultat
 
+Le numéro en bas à droite indique la version de TP85 Tool ouverte, indépendamment du micrologiciel de l’imprimante.
+
 - **Connectée en USB** confirme la communication avec l’imprimante. L’interface indiquée à gauche peut encore être Ethernet.
+- **Ethernet actif (RJ45)** affiche l’adresse IP copiable, le mode DHCP ou IP fixe, le masque, la passerelle et l’adresse MAC dans le panneau de gauche. Un tiret indique une valeur non disponible. En mode Réseau, **IP de connexion** indique l’adresse utilisée si l’imprimante ne fournit pas son IP Ethernet. Le mode Ethernet seul ne confirme pas que le câble est branché.
 - Le panneau de gauche affiche les informations de l’imprimante au dernier contrôle. Cliquer sur **Actualiser** pour relire le réseau, l’IP et l’état Bluetooth. Le nom Bluetooth seul ne permet pas de confirmer une connexion. **État inconnu** indique que le module ne précise pas cet état.
 - En USB, le contrôle Wi-Fi automatique contacte uniquement l’IP privée indiquée par l’imprimante sur le port TCP 9100. **Connectée** confirme que le numéro de série ESC/POS correspond. **Port joignable** indique qu’une réponse réseau a été obtenue sans identification. **Tester la connexion Wi-Fi** relance le contrôle et peut aussi comparer les numéros HPRT. Aucun ticket n’est imprimé.
 - **Réglages enregistrés** signifie que l’imprimante a accepté la mise à jour et que deux lectures des paramètres disponibles concordent. Sur certains modules, **Chiffrement** renvoie une valeur vide même en WPA2. La fenêtre précise alors que le chiffrement n’a pas pu être relu. Le mot de passe est transmis sans être relu ni conservé par l’application. Un réseau peut refuser une clé pourtant enregistrée.

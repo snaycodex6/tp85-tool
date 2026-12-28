@@ -28,6 +28,10 @@
           <div class="connection-state"><dt><span class="dot"></span>Wi-Fi</dt><dd id="wifi-state">—</dd></div>
           <div id="ssid-line" hidden><dt id="ssid-label">Réseau</dt><dd id="wifi-name"></dd></div>
           <div id="ip-line"><dt id="ip-label">IP Wi-Fi</dt><dd><button id="copy-ip" class="plain" title="Copier l’adresse IP" disabled>—</button></dd></div>
+          <div class="wired"><dt>Adressage</dt><dd id="eth-dhcp"></dd></div>
+          <div class="wired"><dt>Masque</dt><dd id="eth-mask"></dd></div>
+          <div class="wired"><dt>Passerelle</dt><dd id="eth-gateway"></dd></div>
+          <div class="wired"><dt>MAC Ethernet</dt><dd id="eth-mac"></dd></div>
           <div class="connection-state"><dt><span class="dot"></span>Bluetooth</dt><dd id="bt-state">—</dd></div>
           <div id="bt-line" hidden><dt>Nom Bluetooth</dt><dd id="bt-name"></dd></div>
           <div><dt id="interface-label">Interface</dt><dd id="active-interface">—</dd></div>
@@ -59,7 +63,7 @@
           <p class="subtitle">Connectez l’imprimante à un réseau 2,4 GHz.</p>
           <div class="callout" id="ethernet" hidden>
             <i data-icon="ethernet"></i>
-            <div><b>Ethernet actif</b><p id="ethernet-help">Le Wi-Fi remplacera la connexion Ethernet.</p></div>
+            <div><b>Ethernet actif (RJ45)</b><p id="ethernet-help">Le Wi-Fi remplacera la connexion Ethernet.</p></div>
             <button id="activate" class="plain" data-connected>Activer le Wi-Fi</button>
           </div>
           <div class="callout" id="module-warning" hidden>
@@ -201,6 +205,7 @@
         </section>
       </div>
     </div>
+    <footer id="app-version" aria-label="Version de TP85 Tool"></footer>
   </main>
 
   <dialog id="dialog" aria-labelledby="dialog-title">

@@ -9,6 +9,8 @@ internal sealed class Simulation : ITransport
     internal static readonly UsbDevice Other = new("20d1:7009@8#0002", "20d1:7009", "TP85H", "TP85HV0002", "101", "");
     internal Dictionary<string, string> Saved = new()
     {
+        ["eth_ip"] = "192.168.10.32", ["eth_dhcp"] = "enable", ["eth_mask"] = "255.255.255.0",
+        ["eth_gateway"] = "192.168.10.1", ["eth_mac"] = "02:00:00:00:00:32",
         ["serial_no"] = "TP85HV00019", ["wifi_mac"] = "6C:C4:12:34:56:78", ["wifi_mode"] = "2",
         ["wifi_ap_name"] = "AP TP85", ["wifi_ap_ip"] = "192.168.1.1", ["wifi_ap_auth"] = "WPA/WPA2-PSK",
         ["wifi_ap_channel"] = "6", ["wifi_sta_name"] = "Old", ["wifi_sta_ip"] = "0.0.0.0",

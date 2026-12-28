@@ -204,7 +204,13 @@ internal sealed class MainWindow : Form
                     Fail($"Impossible d’ouvrir l’interface de TP85 Tool ({args.WebErrorStatus}).");
                     return;
                 }
-                if (check) await CheckWindow(web);
+                try
+                {
+                    var version = typeof(Program).Assembly.GetName().Version!.ToString(3);
+                    await web.ExecuteScriptAsync($"document.getElementById('app-version').textContent='v{version}'");
+                    if (check) await CheckWindow(web);
+                }
+                catch (Exception) { if (!Unavailable) Fail("Impossible de finaliser le chargement de la fenêtre."); }
             };
             web.ProcessFailed += (_, args) =>
             {
@@ -354,6 +360,7 @@ internal sealed class MainWindow : Form
                       document.querySelector('nav svg') && getComputedStyle(document.body).display === 'grid' &&
                       document.getElementById('link-text')?.textContent.includes('attente') &&
                       document.getElementById('computer-wifi')?.hidden === true &&
+                      document.getElementById('app-version')?.textContent.startsWith('v') &&
                       document.getElementById('save').disabled && !document.getElementById('device-hint').hidden)
                   """);
                 if (ready == "true")

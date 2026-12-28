@@ -26,7 +26,8 @@ let device = USBDevice(vendor: 0x20d1, product: 0x7009, address: 1, model: "TP85
 let other = USBDevice(vendor: 0x20d1, product: 0x7009, address: 2, model: "TP85H", serial: "TP85HV0002", location: "8", session: "101")
 let sample: Object = ["mode": "usb", "usb_id": device.id, "session": device.session, "confirmed": true, "ssid": "  Boutique  ",
                       "password": "no-log-secret-2026", "auth": "WPA2PSK", "verbose": true]
-let settings: [String: String] = ["switch_wifi_eth": "wifi", "serial_no": "TP85HV00019", "wifi_mac": "6C:C4:12:34:56:78", "wifi_mode": "2",
+let settings: [String: String] = ["eth_ip": "192.168.10.32", "eth_dhcp": "enable", "eth_mask": "255.255.255.0",
+    "eth_gateway": "192.168.10.1", "eth_mac": "02:00:00:00:00:32", "switch_wifi_eth": "wifi", "serial_no": "TP85HV00019", "wifi_mac": "6C:C4:12:34:56:78", "wifi_mode": "2",
     "wifi_ap_name": "AP TP85", "wifi_ap_ip": "192.168.1.1", "wifi_ap_auth": "WPA/WPA2-PSK", "wifi_ap_channel": "6",
     "wifi_sta_name": "Old", "wifi_sta_ip": "0.0.0.0", "wifi_sta_auth": "OPEN", "wifi_sta_encry": "", "wifi_dhcp": "enable"]
 
@@ -242,6 +243,20 @@ test("État HPRT même sans réponse au statut ESC/POS") {
     m.silent = ["status"]
     let s = try data(m.run("status"))
     try check(s["alive"] as? Bool == true && s["escpos_responsive"] as? Bool == false && s.text("mode") == "ap" && s.text("ssid") == "AP TP85")
+}
+test("IP, DHCP, masque, passerelle et MAC Ethernet au branchement") {
+    let m = Mock()
+    let wifi = try data(m.run("status"))
+    try check(wifi.text("eth_ip").isEmpty && !m.writes.contains { $0.contains("eth_ip") })
+    m.interface = "eth"
+    m.refuse = ["wifi_read_params"]
+    let wired = try data(m.run("status"))
+    for name in ["eth_ip", "eth_dhcp", "eth_gateway", "eth_mask", "eth_mac"] {
+        try check(wired.text(name) == settings[name])
+    }
+    m.answers = ["eth_ip": "0.0.0.0", "eth_gateway": "ERROR", "eth_mac": "??"]
+    let refreshed = try data(m.run("status"))
+    try check(refreshed.text("eth_ip").isEmpty && refreshed.text("eth_gateway").isEmpty && refreshed.text("eth_mac").isEmpty)
 }
 test("Aucune IP Wi-Fi annoncée quand Ethernet actif") {
     let m = Mock()

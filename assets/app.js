@@ -201,11 +201,20 @@ function render(hint = '', phase = '') {
   const auth = s?.mode === 'client' && Object.hasOwn(security, s.auth) ? security[s.auth] : '';
   text('interface-label', auth ? 'Sécurité' : 'Interface');
   text('active-interface', auth || (ethernet ? 'Ethernet' : ap ? 'Point d’accès' : s?.interface === 'wifi' ? 'Wi-Fi' : 'Non précisée'));
-  const ip = (ethernet ? s.eth_ip : s?.ip) || (!usb ? state.ip : '');
-  const showModule = ethernet && !ip;
-  text('ip-label', showModule ? 'Module Wi-Fi' : ethernet ? 'IP Ethernet' : ap ? 'IP du point d’accès' : 'IP Wi-Fi');
-  text('copy-ip', showModule ? (s.wifi_module ? 'Détecté' : 'À vérifier') : ip || '—');
-  $('copy-ip').classList.toggle('module-state', showModule);
+  document.body.classList.toggle('ethernet', ethernet);
+  const ip = (ethernet ? s.eth_ip : s?.ip) || (!usb && s ? state.ip : '');
+  text('ip-label', ethernet ? (s.eth_ip || usb ? 'IP Ethernet' : 'IP de connexion') : ap ? 'IP du point d’accès' : 'IP Wi-Fi');
+  text('copy-ip', ip || '—');
+  const dhcp = ethernet ? (s.eth_dhcp || '').toLowerCase() : '';
+  text('eth-dhcp', ['enable','enabled','1','on','true'].includes(dhcp) ? 'DHCP' :
+    ['disable','disabled','0','off','false'].includes(dhcp) ? 'IP fixe' : '—');
+  const mask = ethernet ? s.eth_mask || '' : '';
+  const parts = mask.split('.');
+  const validMask = parts.length === 4 && parts.every(v => /^(0|[1-9][0-9]{0,2})$/.test(v) && +v < 256)
+    && /^1+0*$/.test(parts.map(v => (+v).toString(2).padStart(8, '0')).join(''));
+  text('eth-mask', validMask ? mask : '—');
+  text('eth-gateway', ethernet && s.eth_gateway || '—');
+  text('eth-mac', ethernet && s.eth_mac || '—');
   $('copy-ip').title = ip ? 'Copier l’adresse IP' : '';
   $('copy-ip').disabled = !ip;
   show('ethernet', ethernet);

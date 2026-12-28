@@ -154,6 +154,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
+        webView.callAsyncJavaScript("document.getElementById('app-version').textContent = 'v' + version",
+                                    arguments: ["version": version], in: nil, in: .page, completionHandler: nil)
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         generation += 1
     }

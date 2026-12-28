@@ -82,6 +82,24 @@ Test("Canal AP sans accusé, valeur indisponible ou refus", _ =>
         Check(m.Writes.Contains("do \"wifi_update_params\"") == accepted);
     }
 });
+Test("Ethernet au branchement même si le module Wi-Fi refuse la lecture", m =>
+{
+    Check(Call(m, "status").Text("eth_ip") == "" && !m.Writes.Any(w => w.Contains("eth_ip")));
+    m.Mode = "eth";
+    m.Refuse.Add("wifi_read_params");
+    var wired = Call(m, "status");
+    foreach (string key in new[] { "eth_ip", "eth_dhcp", "eth_gateway", "eth_mask", "eth_mac" })
+        Check(wired.Text(key) == m.Saved[key]);
+    m.Answers = new() { ["eth_ip"] = "0.0.0.0", ["eth_gateway"] = "ERROR", ["eth_mac"] = "??" };
+    var refreshed = Call(m, "status");
+    Check(refreshed.Text("eth_ip") == "" && refreshed.Text("eth_gateway") == "" && refreshed.Text("eth_mac") == "");
+});
+Test("Détection sans champ mode et sans divulgation du détail de l’exception", _ =>
+{
+    var service = new Service(() => throw new InvalidOperationException(secret), d => throw new Exception(), () => new {});
+    var reply = service.Run(JsonSerializer.SerializeToElement(new { action = "detect_usb" }));
+    Check(!reply.ok && reply.log.Contains("détection") && !reply.log.Contains(secret));
+});
 Test("Ethernet bloque la recherche et les écritures Wi-Fi", m =>
 {
     m.Mode = "eth";

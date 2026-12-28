@@ -175,8 +175,9 @@ extension Printer {
                 keys += ["wifi_ap_name", "wifi_ap_ip", "wifi_ap_auth", "wifi_ap_channel"]
             }
         }
-        if extended {
-            keys += ["model", "version", "wifi_version", "eth_dhcp", "eth_ip", "eth_mask", "eth_gateway", "eth_mac"]
+        if extended { keys += ["model", "version", "wifi_version"] }
+        if active == "eth" || extended {
+            keys += ["eth_dhcp", "eth_ip", "eth_mask", "eth_gateway", "eth_mac"]
         }
         var emptyCipher = false
         for key in keys {
@@ -197,6 +198,8 @@ extension Printer {
         let ip = raw[mode == "client" ? "wifi_sta_ip" : "wifi_ap_ip"] ?? ""
         let name = raw[mode == "client" ? "wifi_sta_name" : "wifi_ap_name"] ?? ""
         let deviceSerial = raw["serial_no"] ?? ""
+        let ethernetIP = raw["eth_ip"] ?? "", ethernetMAC = raw["eth_mac"] ?? ""
+        let gateway = raw["eth_gateway"] ?? ""
         let id = links && usb != nil && mode == "client" && validIPv4(ip) ? try escposSerial() : ""
         return ["raw": raw, "via": transport.description, "alive": true, "escpos_responsive": responsive, "interface": active,
                 "escpos_serial": id,
@@ -205,7 +208,10 @@ extension Printer {
                 "wifi_module": module, "auth": normalizedAuth(raw["wifi_sta_auth"] ?? ""), "cipher_unreported": emptyCipher,
                 "wifi_mac": validMAC(mac) ? mac : "", "mode": mode,
                 "ssid": mode.isEmpty ? "" : name, "ip": !mode.isEmpty && validIPv4(ip) ? ip : "",
-                "eth_ip": raw["eth_ip"] ?? "", "eth_mac": raw["eth_mac"] ?? ""]
+                "eth_ip": validIPv4(ethernetIP) ? ethernetIP : "",
+                "eth_mac": validMAC(ethernetMAC) ? ethernetMAC : "",
+                "eth_gateway": validIPv4(gateway) ? gateway : "",
+                "eth_dhcp": raw["eth_dhcp"] ?? "", "eth_mask": raw["eth_mask"] ?? ""]
     }
 
     // Scan labels often combine authentication and cipher. Keep the write and

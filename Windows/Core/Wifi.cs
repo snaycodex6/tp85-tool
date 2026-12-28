@@ -53,8 +53,9 @@ internal sealed partial class Printer
             if (extended || wifiMode == "2")
                 keys.AddRange(["wifi_ap_name", "wifi_ap_ip", "wifi_ap_auth", "wifi_ap_channel"]);
         }
-        if (extended)
-            keys.AddRange(["model", "version", "wifi_version", "eth_dhcp", "eth_ip", "eth_mask", "eth_gateway", "eth_mac"]);
+        if (extended) keys.AddRange(["model", "version", "wifi_version"]);
+        if (active == "eth" || extended)
+            keys.AddRange(["eth_dhcp", "eth_ip", "eth_mask", "eth_gateway", "eth_mac"]);
         bool emptyCipher = false;
         foreach (string key in keys)
         {
@@ -87,7 +88,10 @@ internal sealed partial class Printer
             ["wifi_mac"] = Settings.MacAddress(mac) ? mac : "", ["mode"] = mode,
             ["ssid"] = mode != "" ? Value(prefix + "name") : "",
             ["ip"] = mode != "" && Settings.IPv4(ip) ? ip : "",
-            ["eth_ip"] = Value("eth_ip"), ["eth_mac"] = Value("eth_mac")
+            ["eth_ip"] = Settings.IPv4(Value("eth_ip")) ? Value("eth_ip") : "",
+            ["eth_mac"] = Settings.MacAddress(Value("eth_mac")) ? Value("eth_mac") : "",
+            ["eth_gateway"] = Settings.IPv4(Value("eth_gateway")) ? Value("eth_gateway") : "",
+            ["eth_dhcp"] = Value("eth_dhcp"), ["eth_mask"] = Value("eth_mask")
         };
         if (expected is {} fields) Verify(fields, result, raw, readOK && active != "eth");
         return result;
