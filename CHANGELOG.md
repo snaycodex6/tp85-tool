@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 2.3.0 — 2026-12-28
+## 2.3.1 — 2026-12-28
 
 ### Mises à jour automatiques sur Windows et macOS
 
@@ -16,7 +16,7 @@
 
 ### Vérifications et limites
 
-Les tests couvrent les moteurs Swift et C#, la ligne de commande, le réseau en boucle locale, les fenêtres, les profils Wi-Fi simulés et les archives. Ils vérifient également le choix de version, le refus d’une signature incohérente, le remplacement de fichiers de test et la protection des saisies. Le contrôle Windows utilise un canal local pour simuler les échanges avec le pilote.
+Les tests couvrent les moteurs Swift et C#, la ligne de commande, le réseau en boucle locale, les fenêtres, les profils Wi-Fi simulés et les archives. Ils vérifient également le choix de version, le refus d’une signature incohérente, le remplacement de fichiers de test et la protection des saisies. Le contrôle Windows utilise un canal local asynchrone pour simuler les échanges avec le pilote, indépendamment du démarrage de WebView2.
 
 Aucune écriture sur une imprimante réelle. Le branchement physique d’une TP85H sous Windows et le passage automatique à une future version publique restent à confirmer.
 

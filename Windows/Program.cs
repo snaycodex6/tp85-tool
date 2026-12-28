@@ -11,10 +11,21 @@ internal static class Program
     public static int Main(string[] args)
     {
         bool check = args is ["--check-window"];
-        if (check)
+        if (args is ["--check-transfers"])
         {
-            Updates.CheckPackage();
-            UsbTransport.CheckTransfers();
+            try
+            {
+                Updates.CheckPackage();
+                Console.Error.WriteLine("Version et clé vérifiées.");
+                var test = Task.Run(UsbTransport.CheckTransfers);
+                test.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+                return 2;
+            }
         }
         var service = new Service(check ? () => [] : Usb.Devices, device => new UsbTransport(device), Discover);
         if (args is ["--request"]) return service.Command();

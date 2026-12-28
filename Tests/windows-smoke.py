@@ -11,5 +11,7 @@ response = json.loads(result.stdout)
 if response["ok"] is not True or not isinstance(response["data"]["devices"], list):
     raise RuntimeError("Échec du recensement USB.")
 print("Détection passive USB validée.")
+subprocess.run([str(app), "--check-transfers"], check=True, timeout=30)
+print("Clé de mise à jour, version et transferts simulés sur canal local validés.", flush=True)
 subprocess.run([str(app), "--check-window"], check=True, timeout=50)
-print("Clé de mise à jour, version, transferts simulés sur canal local et démarrage WebView2 validés.")
+print("Démarrage WebView2 validé.")

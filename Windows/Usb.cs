@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.IO.Pipes;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
@@ -262,16 +263,28 @@ internal sealed class UsbTransport : ITransport
     {
         // Exercise the Mac-built binary on Windows using a local duplex pipe only.
         string name = $"TP85-{Guid.NewGuid():N}";
-        using var server = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut,
-            1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.CurrentUserOnly);
+        using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 4096, 4096);
+        var connected = server.WaitForConnectionAsync();
         using var client = Open(@"\\.\pipe\" + name);
-        server.WaitForConnection();
+        connected.GetAwaiter().GetResult();
+        Console.Error.WriteLine("Canal local connecté.");
         byte[] buffer = new byte[16];
-        if (Transfer(client, buffer, false, 25) != 0) throw new IOException();
-        server.WriteByte(42);
-        if (Transfer(client, buffer, false, 1000) != 1 || buffer[0] != 42) throw new IOException();
-        Transfer(client, [43], true, 1000);
-        if (server.ReadByte() != 43) throw new IOException();
+        if (Transfer(client, buffer, false, 25) != 0) throw new IOException("Expiration attendue.");
+        Console.Error.WriteLine("Expiration contrôlée.");
+        // Service the peer concurrently. A synchronous server write can wait
+        // for its reader indefinitely on a pipe with no buffer space.
+        async Task Reply()
+        {
+            byte[] request = new byte[1];
+            await server.ReadExactlyAsync(request);
+            if (request[0] != 43) throw new IOException("Requête inattendue.");
+            await server.WriteAsync(new byte[] { 42 });
+        }
+        var reply = Reply();
+        Transfer(client, [43], true, 3000);
+        if (Transfer(client, buffer, false, 3000) != 1 || buffer[0] != 42) throw new IOException("Réponse inattendue.");
+        reply.GetAwaiter().GetResult();
     }
 
     public void Dispose() => handle.Dispose();
