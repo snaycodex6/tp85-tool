@@ -82,6 +82,21 @@ Test("Canal AP sans accusé, valeur indisponible ou refus", _ =>
         Check(m.Writes.Contains("do \"wifi_update_params\"") == accepted);
     }
 });
+Test("Bip interne, volume, refus et identité réseau", m =>
+{
+    Call(m, "receipt_settings", new { setting = "silent", confirmed = false }, "confirmation");
+    foreach (string count in new[] { "0", "256", "-1", "3.5" })
+        Call(m, "receipt_settings", new { setting = "beep", count, duration = 1, interval = 1 }, "invalid");
+    Call(m, "receipt_settings", new { setting = "volume", level = 5 }, "invalid");
+    Call(m, "receipt_settings", new { mode = "net", ip = "192.168.10.32", serial = "OTHER", setting = "silent" }, "changed");
+    Check(m.Buzzer.Count == 0);
+    var result = Call(m, "receipt_settings", new { setting = "beep", count = 2, duration = 3, interval = 4 });
+    Check(!result.GetProperty("acknowledged").GetBoolean());
+    Call(m, "receipt_settings", new { setting = "silent" });
+    Call(m, "receipt_settings", new { setting = "volume", level = 3 });
+    Check(m.Buzzer.Count == 3 && m.Buzzer[0].SequenceEqual(new byte[] {27,101,1,18,40,65,5,0,97,100,2,3,4}) &&
+        m.Buzzer[1].SequenceEqual(new byte[] {27,101,0}) && m.Buzzer[2].SequenceEqual(new byte[] {18,16,3}));
+});
 Test("Ethernet au branchement même si le module Wi-Fi refuse la lecture", m =>
 {
     Check(Call(m, "status").Text("eth_ip") == "" && !m.Writes.Any(w => w.Contains("eth_ip")));

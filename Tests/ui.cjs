@@ -543,6 +543,45 @@ async function run() {
       await p.click('#accept');
       await checkActions(p, [true,'wifi_default',false]);
     },{mode:'wifi'});
+    await scenario(browser, 'Port TCP seul et réglages du bip après confirmation', async p=>{
+      await p.click('#net');
+      await p.fill('#ip','192.168.10.42:9102');
+      await p.check('#direct-port');
+      await p.click('#connect [type=submit]');
+      await p.waitForSelector('#enable-beep:enabled');
+      await checkActions(p,['network_port']);
+      assert.match(await p.textContent('#link-text'),/Port joignable/);
+      assert.equal(await p.textContent('#copy-ip'),'192.168.10.42');
+      assert.equal(await p.textContent('#endpoint'),'9102');
+      assert(await p.isDisabled('#reset'));
+      await p.fill('#beep-count','0');
+      await p.click('#enable-beep');
+      await checkActions(p,[]);
+      await p.fill('#beep-count','2');
+      await p.click('#enable-beep');
+      assert.match(await p.textContent('#dialog-body'),/192\.168\.10\.42:9102/);
+      await p.click('#cancel');
+      await checkActions(p,[]);
+      for (const id of ['enable-beep','disable-beep','set-volume']) {
+        await p.click('#'+id);
+        await p.click('#accept');
+        await checkActions(p,[true,'receipt_settings',false]);
+        assert.match(await p.textContent('#notice-text'), /sans confirmation/);
+      }
+    });
+    await scenario(browser, 'Port accessible malgré la lecture sans réponse', async p=>{
+      await p.evaluate(()=>{
+        const original = window.sendToMock;
+        window.sendToMock = body => body.mode === 'net' && body.action === 'status'
+          ? {ok:false,data:{code:'timeout',error:'Silence'}} : original(body);
+      });
+      await p.click('#net');
+      await p.fill('#ip','192.168.10.42');
+      await p.click('#connect [type=submit]');
+      await p.waitForSelector('#enable-beep:enabled');
+      await checkActions(p,['status','network_port']);
+      assert.match(await p.textContent('#link-text'),/identité inconnue/);
+    });
     await scenario(browser, 'Bonjour, validation IPv4, passage USB / réseau', async p=>{
       await p.click('#net');
       await p.fill('#ip','800.2.3.4');

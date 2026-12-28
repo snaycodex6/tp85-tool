@@ -50,6 +50,26 @@ internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDe
         catch (Exception) { return Reply.Failure(new Issue("L’opération a échoué. Vérifiez la connexion.", "error"), lines); }
     }
 
+    // Internal buzzer only. No external drawer pulse or arbitrary bytes.
+    internal static byte[] ReceiptCommand(JsonElement body)
+    {
+        byte Parameter(string key, byte max = 255)
+        {
+            string text = body.Text(key);
+            if (!byte.TryParse(text, out byte value) || value == 0 || value > max || value.ToString() != text)
+                throw new Issue("Paramètre de signal sonore invalide.");
+            return value;
+        }
+        return body.Text("setting") switch
+        {
+            "silent" => [0x1b, 0x65, 0],
+            "beep" => [0x1b, 0x65, 1, 0x12, 0x28, 0x41, 5, 0, 0x61, 0x64,
+                       Parameter("count"), Parameter("duration"), Parameter("interval")],
+            "volume" => [0x12, 0x10, Parameter("level", 4)],
+            _ => throw new Issue("Réglage d’impression inconnu.")
+        };
+    }
+
     private object Execute(JsonElement body, Action<string> log)
     {
         string action = body.Text("action");
@@ -62,11 +82,11 @@ internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDe
                 var list = devices().Select(d => d.PublicInfo).ToArray();
                 return list.Length == 1 ? new { devices = list, printer = list[0] } : new { devices = list };
             case "discover": return discover();
-            case "wifi": case "ap": case "switch": case "wifi_default": case "raw_set": case "raw_do":
+            case "receipt_settings": case "wifi": case "ap": case "switch": case "wifi_default": case "raw_set": case "raw_do":
                 if (!body.Flag("confirmed")) throw new Issue("Confirmez cette opération sur l’imprimante.", "confirmation");
                 break;
             case "status": case "info": case "verify": case "identify": case "scan":
-            case "test": case "config_page": case "raw_get": break;
+            case "network_port": case "test": case "config_page": case "raw_get": break;
             default: throw new Issue("Action inconnue.");
         }
         var plan = action is "wifi" or "ap" ? Settings.Plan(body, action == "ap") : null;
@@ -96,7 +116,11 @@ internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDe
             default: throw new Issue("Choisissez une imprimante USB ou une adresse IP.");
         }
 
+        if (action == "network_port" && (usb != null || body.Text("serial") != ""))
+            throw new Issue("Choisissez une nouvelle adresse réseau.");
+        var receipt = action == "receipt_settings" ? ReceiptCommand(body) : null;
         using var transport = usb != null ? openUsb(usb) : openTcp?.Invoke(ip, port) ?? new TcpTransport(ip, port);
+        if (action == "network_port") return new { port_only = true, via = transport.Description };
         var printer = new Printer(transport, timing ?? Timing.SystemClock, log);
         printer.Drain();
         string serial = body.Text("serial");
@@ -124,6 +148,11 @@ internal sealed class Service(Func<IReadOnlyList<UsbDevice>> devices, Func<UsbDe
             if (response == "" && action != "identify")
                 throw new Issue("Le numéro de série réseau est indisponible.", "changed");
             if (action == "identify" && response != "") return new { matched = true, via = "serial" };
+        }
+        if (receipt != null)
+        {
+            transport.Write(receipt);
+            return new { acknowledged = false, message = "Commande envoyée sans confirmation. Vérifiez le prochain ticket coupé." };
         }
         switch (action)
         {

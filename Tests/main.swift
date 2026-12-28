@@ -37,6 +37,7 @@ final class Mock: Transport {
     var replies = [[UInt8]]()
     var time = 0.0
     var writes: [String] = []
+    var buzzer = [[UInt8]]()
     var tickets = 0
     var interface = "wifi"
     var silent = Set<String>(), refuse = Set<String>(), ignore = Set<String>()
@@ -56,6 +57,10 @@ final class Mock: Transport {
         return replies.isEmpty ? [] : replies.removeFirst()
     }
     func write(_ bytes: [UInt8]) throws {
+        if bytes.starts(with: [0x1b, 0x65]) || bytes.starts(with: [0x12, 0x10]) {
+            buzzer.append(bytes)
+            return
+        }
         if bytes == [0x1d, 0x49, 68] {
             writes.append("GS I 68")
             if !allSilent && !silent.contains("serial_id") {
@@ -243,6 +248,24 @@ test("État HPRT même sans réponse au statut ESC/POS") {
     m.silent = ["status"]
     let s = try data(m.run("status"))
     try check(s["alive"] as? Bool == true && s["escpos_responsive"] as? Bool == false && s.text("mode") == "ap" && s.text("ssid") == "AP TP85")
+}
+test("Bip interne, volume, refus et identité réseau") {
+    let m = Mock()
+    var params: Object = ["setting": "beep", "count": 2, "duration": 3, "interval": 4]
+    _ = try data(m.run("receipt_settings", params: params, base: [:]), "confirmation")
+    for value in ["0", "256", "-1", "3.5"] {
+        params["count"] = value
+        _ = try data(m.run("receipt_settings", params: params), "invalid")
+    }
+    _ = try data(m.run("receipt_settings", params: ["setting":"volume", "level":5]), "invalid")
+    _ = try data(m.run("receipt_settings", params: ["mode":"net", "serial":"OTHER", "setting":"silent"]), "changed")
+    try check(m.buzzer.isEmpty)
+    params["count"] = 2
+    let response = try data(m.run("receipt_settings", params: params))
+    try check(response["acknowledged"] as? Bool == false)
+    _ = try data(m.run("receipt_settings", params: ["setting":"silent"]))
+    _ = try data(m.run("receipt_settings", params: ["setting":"volume", "level":3]))
+    try check(m.buzzer == [[27,101,1,18,40,65,5,0,97,100,2,3,4], [27,101,0], [18,16,3]])
 }
 test("IP, DHCP, masque, passerelle et MAC Ethernet au branchement") {
     let m = Mock()

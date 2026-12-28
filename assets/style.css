@@ -145,6 +145,15 @@ details[open] summary::after { transform: translateY(-2px) rotate(45deg) }
 #encryption summary:hover { color: var(--fg) }
 #encryption .field { margin-top: 12px; color: var(--fg) }
 .tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px }
+#buzzer { margin-top: 20px; padding: 18px; border-radius: 12px; background: var(--rail); border: 1px solid var(--line) }
+#buzzer h2 { font-size: 16px }
+#buzzer .field-note { margin-top: 6px }
+#buzzer .tool-row { margin-top: 14px }
+#buzzer .tool-row label { margin: 0 }
+#beep-level { flex: 1; min-width: 115px }
+.buzzer-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px }
+.direct-option { display: flex; align-items: center; gap: 8px; margin-top: 18px }
+#endpoint { font-variant-numeric: tabular-nums }
 .tool { border-bottom: 1px solid var(--line); padding: 18px 0 }
 .tool-row+.tool { margin-top: 22px; border-top: 1px solid var(--line) }
 .tool summary { gap: 12px; font-size: 15px }

@@ -54,6 +54,25 @@ final class Service {
         }
     }
 
+    // HPRT POS internal buzzer after a cut. Never drive an external drawer.
+    static func receiptCommand(_ body: Object) throws -> [UInt8] {
+        func parameter(_ key: String, _ max: UInt8 = 255) throws -> UInt8 {
+            let text = body.text(key)
+            guard let value = UInt8(text), value > 0, value <= max, String(value) == text else {
+                throw Issue("Paramètre de signal sonore invalide.")
+            }
+            return value
+        }
+        switch body.text("setting") {
+        case "silent": return [0x1b, 0x65, 0]
+        case "beep":
+            return try [0x1b, 0x65, 1, 0x12, 0x28, 0x41, 5, 0, 0x61, 0x64,
+                        parameter("count"), parameter("duration"), parameter("interval")]
+        case "volume": return try [0x12, 0x10, parameter("level", 4)]
+        default: throw Issue("Réglage d’impression inconnu.")
+        }
+    }
+
     private func execute(_ request: Object, log: @escaping (String) -> Void) throws -> Object {
         let action = request.text("action")
         switch action {
@@ -68,8 +87,8 @@ final class Service {
         case "discover":
             let results = try Discovery().search()
             return ["devices": results, "found": results.map { $0.text("ip") }]
-        case "status", "info", "verify", "scan", "test", "config_page", "identify": break
-        case "wifi", "ap", "switch", "wifi_default", "raw_set", "raw_do":
+        case "network_port", "status", "info", "verify", "scan", "test", "config_page", "identify": break
+        case "receipt_settings", "wifi", "ap", "switch", "wifi_default", "raw_set", "raw_do":
             guard request["confirmed"] as? Bool == true else { throw Issue("Confirmez cette opération sur l’imprimante.", "confirmation") }
         case "raw_get": break
         default: throw Issue("Action inconnue.")
@@ -92,7 +111,12 @@ final class Service {
             usb = nil
         default: throw Issue("Choisissez une imprimante USB ou une adresse IP.")
         }
+        if action == "network_port" && (usb != nil || !request.text("serial").isEmpty) {
+            throw Issue("Choisissez une nouvelle adresse réseau.")
+        }
+        let receipt = action == "receipt_settings" ? try Self.receiptCommand(request) : nil
         let transport = try open(request, usb)
+        if action == "network_port" { return ["port_only": true, "via": transport.description] }
         let p = Printer(transport, clock: clock, log: log)
         try p.drain()
         let expectedSerial = request.text("serial")
@@ -115,6 +139,10 @@ final class Service {
             if !serial.isEmpty && serial != expectedSerial { throw mismatch }
             if serial.isEmpty && action != "identify" { throw Issue("Le numéro de série réseau est indisponible.", "changed") }
             if action == "identify" && !serial.isEmpty { return ["matched": true, "via": "serial"] }
+        }
+        if let receipt {
+            try transport.write(receipt)
+            return ["acknowledged": false, "message": "Commande envoyée sans confirmation. Vérifiez le prochain ticket coupé."]
         }
         switch action {
         case "identify":

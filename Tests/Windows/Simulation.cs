@@ -27,6 +27,7 @@ internal sealed class Simulation : ITransport
     internal string WifiLink = "unknown";
     internal string EscposId = "TP85HV0001";
     internal HashSet<string> Refuse = [], Ignore = [], Silent = [];
+    internal readonly List<byte[]> Buzzer = [];
     internal readonly List<string> Writes = [];
     internal readonly Queue<byte[]> Replies = new();
     internal long Time;
@@ -60,6 +61,11 @@ internal sealed class Simulation : ITransport
 
     public void Write(byte[] bytes)
     {
+        if (bytes is [0x1b, 0x65, ..] or [0x12, 0x10, ..])
+        {
+            Buzzer.Add(bytes);
+            return;
+        }
         if (bytes.SequenceEqual(new byte[] { 0x1d, 0x49, 68 }))
         {
             Writes.Add("GS I 68");

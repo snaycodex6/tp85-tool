@@ -55,7 +55,13 @@ internal sealed class TcpTransport : ITransport
         catch (SocketException) { throw new Issue("Connexion réseau interrompue.", "disconnected"); }
     }
 
-    public void Dispose() => socket.Dispose();
+    public void Dispose()
+    {
+        // Finish queued output even if the device has no return channel.
+        try { socket.Shutdown(SocketShutdown.Send); }
+        catch (SocketException) { /* Already closed by the printer. */ }
+        finally { socket.Dispose(); }
+    }
 }
 
 internal static class PrinterLink

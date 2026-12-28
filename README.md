@@ -4,12 +4,12 @@ Connectez une imprimante ticket OXHOO TP85 / TP90 au Wi-Fi de votre ordinateur p
 
 ## Télécharger et installer
 
-**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.4.0-macos/TP85-Tool-2.4.0-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.4.0-windows/TP85-Tool-2.4.0-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
+**[Télécharger pour macOS](https://github.com/snaycodex6/tp85-tool/releases/download/v2.5.0-macos/TP85-Tool-2.5.0-macOS-universal.zip)** · **[Télécharger pour Windows](https://github.com/snaycodex6/tp85-tool/releases/download/v2.5.0-windows/TP85-Tool-2.5.0-Windows-x64.zip)** · [Journal des changements](CHANGELOG.md)
 
 | Système | Version et empreinte SHA-256 | Installation |
 | --- | --- | --- |
-| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.4.0 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.4.0-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
-| Windows 10 ou 11, x64 | [2.4.0 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.4.0-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
+| macOS 13 ou ultérieur, Apple Silicon et Intel | [2.5.0 pour Mac](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.5.0-macos) | Décompresser, déplacer `TP85 Tool.app` dans Applications puis ouvrir l’application. |
+| Windows 10 ou 11, x64 | [2.5.0 pour Windows](https://github.com/snaycodex6/tp85-tool/releases/tag/v2.5.0-windows) | Extraire tout le dossier puis lancer `TP85Tool.exe`. Le moteur .NET est inclus. Installer [WebView2 Runtime Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) si l’application le demande. |
 
 Sur chaque page de téléchargement, choisir l’archive ZIP dont le nom commence par `TP85-Tool-`. Les liens **Source code** contiennent uniquement les sources. L’application fonctionne sans Python ni outils de compilation.
 
@@ -56,6 +56,13 @@ En USB, la fenêtre consulte d’abord les réseaux visibles par l’ordinateur.
 Si l’ordinateur ne fournit aucun réseau utilisable, la recherche démarre sur l’imprimante. **Rechercher depuis l’imprimante** permet aussi de vérifier les réseaux proches de celle-ci. Le module peut prendre jusqu’à 16 secondes pour envoyer la liste.
 
 Si le réseau reste absent, choisir **Autre réseau…** et saisir son nom exact, y compris les espaces. Pour réutiliser la clé enregistrée du Wi-Fi actif, passer par **Utiliser le Wi-Fi de cet ordinateur**.
+
+## Accéder aux outils par IP et régler le bip
+
+1. Si l’imprimante est déjà sur le réseau Wi-Fi ou Ethernet, cliquez sur **Réseau**, saisissez son IPv4 et le port d’impression TCP (9100 par défaut), puis **Se connecter**. Vous pouvez aussi coller une adresse comme `192.168.10.32:9100`. La fenêtre ouvre **Outils**. Pour rejoindre un réseau Wi-Fi pour la première fois, utilisez la connexion USB.
+2. Si les tickets passent mais que la lecture d’état échoue, cochez **Port d’impression seul**. Le contrôle ouvre une connexion TCP sans envoyer de données. Après une lecture initiale sans réponse ou interrompue, l’application peut également proposer cet accès limité automatiquement. **Port joignable** indique uniquement que le port est ouvert. Vérifiez la destination avant de confirmer l’envoi. **Actualiser** tente une lecture complète.
+3. Dans **Outils → Bip après la coupe**, choisissez le nombre de bips, la durée et l’intervalle puis **Activer le bip**. **Désactiver** coupe le signal après la coupe. Le volume se règle séparément, de très faible à fort. Les champs affichent des valeurs proposées, sans relecture. Le fonctionnement dépend du micrologiciel.
+4. Le réglage ne produit pas de ticket. Pour vérifier le son, attendez la prochaine coupe ou utilisez volontairement **Ticket test**. Une commande envoyée sans retour de l’imprimante ne prouve pas sa prise en compte.
 
 ## Comprendre le résultat
 

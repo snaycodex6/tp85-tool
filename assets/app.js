@@ -46,6 +46,7 @@ const state = {
   networks: [], scanMessage: '', computerResults: false, pending: null, manualChoice: false, logs: []
 };
 const labels = {
+  network_port: 'Ouverture du port TCP', receipt_settings: 'Signal sonore',
   status: 'Lecture de l’état', scan: 'Recherche des réseaux', switch: 'Changement d’interface',
   test: 'Ticket de test', config_page: 'Page de configuration', info: 'Diagnostic',
   wifi: 'Configuration Wi-Fi', ap: 'Point d’accès', wifi_default: 'Réinitialisation Wi-Fi',
@@ -122,6 +123,9 @@ function lock() {
   const enabled = !!state.status && !state.busy;
   document.querySelectorAll('[data-lock]').forEach(node => { node.disabled = state.busy; });
   document.querySelectorAll('[data-connected]').forEach(node => { node.disabled = !enabled; });
+  if (state.status?.port_only) {
+    for (const id of ['raw-get','raw-set','raw-do','reset','config-page','info']) $(id).disabled = true;
+  }
   const blocked = state.mode === 'net' && state.status?.interface === 'eth';
   if (blocked || !hasModule()) for (const id of ['scan', 'save', 'show-list', 'save-ap']) $(id).disabled = true;
   $('check-network').disabled = !enabled;
@@ -186,9 +190,11 @@ function render(hint = '', phase = '') {
   $('net').setAttribute('aria-pressed', String(!usb));
   const model = state.device?.name || s?.model || 'TP85 / TP90';
   text('model', /^OXHOO/i.test(model) ? model : 'OXHOO ' + model);
-  text('link-text', phase || (s ? (usb ? 'Connectée en USB' : 'Connectée au réseau') :
+  show('endpoint-line', !usb);
+  text('endpoint', usb ? '' : String(state.port));
+  text('link-text', phase || (s ? (usb ? 'Connectée en USB' : s.port_only ? 'Port joignable · identité inconnue' : 'Connectée au réseau') :
     usb ? (state.devices.length > 1 ? 'Sélection requise' : 'En attente de connexion') : 'Hors ligne'));
-  $('link').className = phase ? '' : s ? 'ready' : hint ? 'error' : '';
+  $('link').className = phase || s?.port_only ? '' : s ? 'ready' : hint ? 'error' : '';
   show('device-picker', usb && state.devices.length > 1);
   show('facts', !!s);
   show('device-hint', !s);
@@ -203,7 +209,7 @@ function render(hint = '', phase = '') {
   text('active-interface', auth || (ethernet ? 'Ethernet' : ap ? 'Point d’accès' : s?.interface === 'wifi' ? 'Wi-Fi' : 'Non précisée'));
   document.body.classList.toggle('ethernet', ethernet);
   const ip = (ethernet ? s.eth_ip : s?.ip) || (!usb && s ? state.ip : '');
-  text('ip-label', ethernet ? (s.eth_ip || usb ? 'IP Ethernet' : 'IP de connexion') : ap ? 'IP du point d’accès' : 'IP Wi-Fi');
+  text('ip-label', !usb && !ethernet && !s?.ip ? 'IP de connexion' : ethernet ? (s.eth_ip || usb ? 'IP Ethernet' : 'IP de connexion') : ap ? 'IP du point d’accès' : 'IP Wi-Fi');
   text('copy-ip', ip || '—');
   const dhcp = ethernet ? (s.eth_dhcp || '').toLowerCase() : '';
   text('eth-dhcp', ['enable','enabled','1','on','true'].includes(dhcp) ? 'DHCP' :
@@ -218,7 +224,7 @@ function render(hint = '', phase = '') {
   $('copy-ip').title = ip ? 'Copier l’adresse IP' : '';
   $('copy-ip').disabled = !ip;
   show('ethernet', ethernet);
-  show('module-warning', !!s && !hasModule());
+  show('module-warning', !!s && !s.port_only && !hasModule());
   show('activate', usb);
   text('ethernet-help', usb ? 'Le Wi-Fi remplacera la connexion Ethernet.' : 'Branchez l’imprimante en USB pour activer le Wi-Fi.');
   text('switch-interface', ethernet ? 'Activer le Wi-Fi' : 'Activer Ethernet');
@@ -453,7 +459,7 @@ $('net').onclick = () => {
   $('discover').disabled = false;
   $('hosts').replaceChildren();
   show('net-error', false);
-  panel('network', 'Connexion réseau', 'Saisissez l’adresse de l’imprimante sur votre réseau ou utilisez Bonjour.');
+  panel('network', 'Connexion réseau', 'Entrez l’adresse de l’imprimante déjà en Wi-Fi ou en Ethernet et son port d’impression TCP (9100 par défaut).');
   $('ip').focus();
 };
 $('discover').onclick = async () => {
@@ -479,9 +485,15 @@ $('discover').onclick = async () => {
 };
 $('connect').onsubmit = event => {
   event.preventDefault();
-  const ip = $('ip').value.trim(), port = Number($('port').value);
+  const typed = $('ip').value.trim();
+  const endpoint = typed.match(/^([0-9.]+)\s*:\s*([0-9]{1,5})$/);
+  const ip = endpoint ? endpoint[1] : typed;
+  const port = Number(endpoint ? endpoint[2] : $('port').value);
   if (!ipv4(ip)) return errorAt('net-error', 'Adresse IPv4 invalide.', 'ip');
   if (!Number.isInteger(port) || port < 1 || port > 65535) return errorAt('net-error', 'Port invalide.', 'port');
+  $('ip').value = ip;
+  $('port').value = port;
+  const direct = $('direct-port').checked;
   dialog.close();
   task(async () => {
     resetForm();
@@ -492,7 +504,17 @@ $('connect').onsubmit = event => {
     state.device = null;
     state.status = null;
     render('', 'Connexion en cours…');
-    setStatus(await printer('status', { links: true }));
+    let result;
+    try {
+      result = direct ? await printer('network_port') : await printer('status', { links: true });
+    } catch (error) {
+      // Only a new, manually entered endpoint can fall back to a bare TCP check.
+      if (direct || !['disconnected','timeout'].includes(error.code)) throw error;
+      result = await printer('network_port');
+    }
+    setStatus(result);
+    screen('tools');
+    if (result.port_only) notice('Port ouvert sans identification. Vérifiez l’adresse de l’imprimante avant tout envoi. Actualiser relance la lecture complète.', 'warning');
   });
 };
 function reveal(button, visible) {
@@ -1181,7 +1203,40 @@ function simple(action) {
     toast(result.message);
   });
 }
-$('ticket').onclick = () => simple('test');
+function destination() {
+  return state.mode === 'usb' ? $('model').textContent + ' en USB' : state.ip + ':' + state.port;
+}
+function receiptSetting(setting) {
+  task(async () => {
+    const params = { setting, confirmed: true };
+    let title = 'Désactiver le bip après la coupe ?';
+    if (setting === 'beep') {
+      for (const name of ['count', 'duration', 'interval']) {
+        const value = $('beep-' + name).value;
+        if (!/^[1-9][0-9]{0,2}$/.test(value) || +value > 255) throw new Error('Choisissez des nombres entiers de 1 à 255.');
+        params[name] = +value;
+      }
+      title = 'Activer ' + params.count + (params.count > 1 ? ' bips' : ' bip') + ' après chaque coupe ?';
+    } else if (setting === 'volume') {
+      params.level = +$('beep-level').value;
+      title = 'Régler le volume sur « ' + $('beep-level').selectedOptions[0].textContent + ' » ?';
+    }
+    const warning = state.status?.port_only ? 'Imprimante non identifiée. ' : '';
+    if (!await confirmAction(title, warning + 'Destination ' + destination() + '. Aucun ticket ne sera imprimé par cette commande.', 'Envoyer')) return;
+    const result = await withWriting(() => printer('receipt_settings', params));
+    notice(result.message, 'warning');
+  });
+}
+$('enable-beep').onclick = () => receiptSetting('beep');
+$('disable-beep').onclick = () => receiptSetting('silent');
+$('set-volume').onclick = () => receiptSetting('volume');
+$('ticket').onclick = () => {
+  if (!state.status?.port_only) return simple('test');
+  task(async () => {
+    if (await confirmAction('Imprimer un ticket de test ?', 'Imprimante non identifiée à ' + destination() + '.', 'Imprimer'))
+      toast((await printer('test')).message);
+  });
+};
 $('config-page').onclick = () => simple('config_page');
 $('info').onclick = () => task(async () => {
   progress('Diagnostic', 'Lecture des informations Wi-Fi et Ethernet disponibles.');

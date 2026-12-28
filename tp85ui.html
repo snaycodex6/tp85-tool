@@ -25,6 +25,7 @@
       <div id="link" role="status"><span class="dot"></span><span id="link-text">Détection en cours…</span></div>
       <div id="device-info">
         <dl id="facts">
+          <div id="endpoint-line" hidden><dt>Port TCP</dt><dd id="endpoint"></dd></div>
           <div class="connection-state"><dt><span class="dot"></span>Wi-Fi</dt><dd id="wifi-state">—</dd></div>
           <div id="ssid-line" hidden><dt id="ssid-label">Réseau</dt><dd id="wifi-name"></dd></div>
           <div id="ip-line"><dt id="ip-label">IP Wi-Fi</dt><dd><button id="copy-ip" class="plain" title="Copier l’adresse IP" disabled>—</button></dd></div>
@@ -143,6 +144,25 @@
             <button data-connected id="config-page"><i data-icon="print"></i>Page de configuration</button>
             <button data-connected id="info"><i data-icon="info"></i>Diagnostic</button>
           </div>
+          <section id="buzzer" aria-labelledby="buzzer-label">
+            <h2 id="buzzer-label">Bip après la coupe</h2>
+            <p class="field-note">Buzzer interne de l’imprimante. Les valeurs proposées ne sont pas lues sur l’appareil.</p>
+            <div class="buzzer-options">
+              <div><label for="beep-count">Nombre</label><input id="beep-count" type="number" min="1" max="255" value="1" data-lock></div>
+              <div><label for="beep-duration">Durée</label><input id="beep-duration" type="number" min="1" max="255" value="1" data-lock></div>
+              <div><label for="beep-interval">Intervalle</label><input id="beep-interval" type="number" min="1" max="255" value="1" data-lock></div>
+            </div>
+            <p class="field-note">De 1 à 255. La durée et l’intervalle utilisent les unités du micrologiciel.</p>
+            <div class="tool-row">
+              <button id="enable-beep" class="primary" data-connected>Activer le bip</button>
+              <button id="disable-beep" data-connected>Désactiver</button>
+            </div>
+            <div class="tool-row">
+              <label for="beep-level">Volume</label>
+              <select id="beep-level" data-lock><option value="1">Très faible</option><option value="2">Faible</option><option value="3" selected>Standard</option><option value="4">Fort</option></select>
+              <button id="set-volume" data-connected>Régler le volume</button>
+            </div>
+          </section>
           <details class="tool">
             <summary><i data-icon="hotspot"></i>Point d’accès Wi-Fi</summary>
             <form id="ap" autocomplete="off" novalidate>
@@ -217,6 +237,8 @@
           <div class="field"><label for="ip">Adresse IPv4</label><input id="ip" placeholder="192.168.1.80" spellcheck="false"></div>
           <div class="field"><label for="port">Port</label><input id="port" value="9100"></div>
         </div>
+        <label class="direct-option"><input id="direct-port" type="checkbox">Port d’impression seul</label>
+        <p class="field-note">À utiliser si l’imprimante accepte les tickets sans répondre aux demandes d’état. Le Wi-Fi doit déjà être configuré.</p>
         <p id="net-error" class="validation" role="alert" hidden></p>
         <div class="tool-row"><button type="button" id="discover" class="quiet"><i data-icon="scan"></i>Bonjour</button><button type="submit" class="primary">Se connecter</button></div>
       </form>

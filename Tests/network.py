@@ -22,9 +22,21 @@ class Device(socketserver.BaseRequestHandler):
         sock.settimeout(4)
         buf = b""
         while True:
-            data = sock.recv(4096)
-            if not data:
+            try:
+                data = sock.recv(4096)
+            except ConnectionResetError:
+                if not hasattr(session, "raw_only"):
+                    raise
+                session.bad = True
+                session.closed.set()
                 return
+            if not data:
+                if hasattr(session, "raw_only"):
+                    session.closed.set()
+                return
+            if hasattr(session, "raw_only"):
+                session.raw_only.extend(data)
+                continue
             buf += data
             if buf.startswith(b"\x10\x04\x01"):
                 sock.sendall(b"\x16")
@@ -136,6 +148,18 @@ class TestTCP(unittest.TestCase):
         reply = json.loads(result.stdout)
         self.assertIs(reply["ok"], ok)
         return reply["data"]
+
+    def test_output_only(self):
+        self.server.closed = threading.Event()
+        self.server.raw_only = bytearray()
+        self.assertTrue(self.call("network_port")["port_only"])
+        self.assertTrue(self.server.closed.wait(2))
+        self.server.closed.clear()
+        self.assertEqual(self.server.raw_only, b"")
+        result = self.call("receipt_settings", confirmed=True, setting="beep", count=2, duration=3, interval=4)
+        self.assertFalse(result["acknowledged"])
+        self.assertTrue(self.server.closed.wait(2))
+        self.assertEqual(self.server.raw_only, bytes([27,101,1,18,40,65,5,0,97,100,2,3,4]))
 
     def test_fragmented_status(self):
         status = self.call("status")

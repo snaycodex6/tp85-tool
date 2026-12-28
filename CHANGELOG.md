@@ -1,6 +1,12 @@
 # Journal des versions
 
-## 2.4.0 — 2026-12-28
+## 2.5.0 — 2026-12-28
+
+### Réseau et signal sonore sur macOS et Windows
+
+- **Réseau** accepte l’IPv4 et le port saisis séparément ou collés ensemble. La connexion ouvre les outils de l’imprimante. Le mode **Port d’impression seul** permet d’utiliser le bip et le ticket de test quand le port TCP est ouvert sans réponse aux lectures d’état. Le contrôle seul n’envoie aucune donnée. La fenêtre indique lorsque l’identité de l’imprimante est inconnue.
+- **Outils** permet d’activer ou de désactiver le bip interne après la coupe et de régler le nombre de bips, la durée, l’intervalle et le volume. Chaque envoi exige une confirmation de la destination. Si un numéro de série a été lu sur le réseau, il est contrôlé à nouveau avant l’envoi.
+- Les commandes du buzzer sont envoyées sans imprimer et sans accusé de réception. Leur effet dépend du micrologiciel et reste à vérifier à la prochaine coupe sur une TP85H réelle.
 
 ### Ethernet et version sur macOS et Windows
 
@@ -11,11 +17,12 @@
 ### Windows
 
 - Les erreurs inattendues pendant la détection USB indiquent désormais l’étape et un code Windows même si aucune imprimante n’a encore été sélectionnée. Cette version conserve les échanges directs avec le pilote introduits en 2.3.1.
+- La connexion TCP signale la fin de l’envoi avant de fermer la socket, y compris pour un port sans réponse.
 - La compilation recopie les licences à chaque publication pour les inclure dans l’archive Windows.
 
 ### Vérifications et limites
 
-Contrôles des moteurs Swift et C#, de la ligne de commande, du réseau en boucle locale, des fenêtres natives, des interfaces et des archives signées. Les essais couvrent les valeurs RJ45 absentes ou invalides, le refus du module Wi-Fi, le changement de mode et l’affichage de la version. Les profils Wi-Fi et les imprimantes sont simulés. Aucune écriture sur une imprimante physique. Les valeurs disponibles dépendent du micrologiciel. Une TP85H physique sous Windows reste à vérifier.
+Contrôles des moteurs Swift et C#, de la ligne de commande, du réseau en boucle locale, des fenêtres natives, des interfaces et des archives signées. Les essais couvrent les commandes sonores sur un port personnalisé, la confirmation et l’annulation, les valeurs RJ45 absentes ou invalides, le refus du module Wi-Fi, le changement de mode et l’affichage de la version. Les profils Wi-Fi et les imprimantes sont simulés. Aucune écriture sur une imprimante physique. Les valeurs disponibles dépendent du micrologiciel. Une TP85H physique sous Windows reste à vérifier.
 
 ## 2.3.1 — 2026-12-28
 
